@@ -1,0 +1,65 @@
+/* Cursor Swarm: fake cursors build the page. Switch off by deleting the cursor-build lines in index.html <head>. */
+
+/* hide everything until a cursor builds it (visibility keeps the layout, so nothing jumps) */
+html.cb{position:relative;background:#070b12}
+html.cb body{visibility:hidden}
+html.cb .cb-t{visibility:hidden}
+html.cb .cb-v,html.cb.cb-done body,html.cb.cb-done .cb-t{visibility:visible}
+
+/* the cursors replace the page's own intro + scroll reveals (no double animation) */
+html.cb [data-r]:not(.in){opacity:1;transform:none;filter:none}
+html.cb .hero p,html.cb .hero .btn{animation:none}
+html.cb h1 .ch{animation:none;opacity:1;transform:none;filter:none}
+
+/* h2 underline is drawn by a cursor */
+html.cb h2::after{transition-duration:var(--cbt,.45s);transition-delay:0s}
+html.cb h2.in:not(.cb-line)::after{transform:scaleX(0)}
+html.cb h2.cb-line::after,html.cb.cb-done h2::after{transform:scaleX(1);visibility:visible}
+html.cb nav a.cb-flash::after{transform:scaleX(1)}
+
+/* buttons get a primer coat, then a cursor paints the colour in */
+html.cb .btn::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(100deg,#c5d0dc,#eef3f8);transition:clip-path var(--cbt,.45s) cubic-bezier(.6,0,.2,1)}
+html.cb .btn.cb-paint::after{clip-path:inset(0 0 0 100%)}
+html.cb.cb-done .btn::after{display:none}
+html.cb .cb-now .btn::after,html.cb .cb-now h2::after{transition:none}
+html.cb .cb-drag{position:relative;z-index:5}
+
+/* overlay: pinned to the page so cursors stay on their targets while you scroll */
+.cb-layer{--g:#ff5ac8;position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;overflow:clip;pointer-events:none;z-index:50;visibility:visible}
+.cb-layer *{pointer-events:none}
+.cb-sec{position:absolute;inset:0}
+.cb-cur{position:absolute;left:0;top:0;will-change:transform}
+.cb-in{position:absolute;left:0;top:0;transform-origin:0 0}
+.cb-ico{position:absolute;width:24px;height:24px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5))}
+.cb-ico svg{display:block;width:24px;height:24px;overflow:visible}
+.cb-tag{position:absolute;left:15px;top:21px;white-space:nowrap;font:600 11px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:var(--c);background:rgba(7,11,18,.9);border:1px solid color-mix(in srgb,var(--c) 55%,transparent);padding:4px 7px;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.45),0 0 12px color-mix(in srgb,var(--c) 30%,transparent)}
+.cb-tag:empty{display:none}
+.cb-rip{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:2px solid var(--c);box-shadow:0 0 14px var(--c)}
+.cb-caret{position:absolute;width:2px;border-radius:1px;background:var(--c);box-shadow:0 0 8px var(--c)}
+.cb-caret.blink{animation:cb-blink .5s steps(1) infinite}
+@keyframes cb-blink{50%{opacity:0}}
+
+/* selection box */
+.cb-sel{position:absolute}
+.cb-sel>*{position:absolute;left:0;top:0;transform-origin:0 0}
+.cb-sel .f{width:100%;height:100%;background:color-mix(in srgb,var(--c) 7%,transparent)}
+.cb-sel .x{width:100%;height:1px;background:var(--c)}
+.cb-sel .y{width:1px;height:100%;background:var(--c)}
+.cb-sel .k{width:8px;height:8px;margin:-4px 0 0 -4px;background:#070b12;border:1.5px solid var(--c);border-radius:2px}
+.cb-sel .l{margin:8px 0 0 8px;white-space:nowrap;font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#04121a;background:var(--c);padding:3px 5px;border-radius:4px}
+.cb-ring{position:absolute;border:2px solid var(--c);box-shadow:0 0 16px var(--c),inset 0 0 12px color-mix(in srgb,var(--c) 40%,transparent)}
+
+/* design-tool guides + spacing marks */
+.cb-gd{position:absolute;left:0;top:0;transform-origin:0 0}
+.cb-gd.v{width:1px;background:repeating-linear-gradient(180deg,var(--g) 0 6px,transparent 6px 10px)}
+.cb-gd.h{height:1px;background:repeating-linear-gradient(90deg,var(--g) 0 6px,transparent 6px 10px)}
+.cb-gd.m{width:1px;background:var(--g)}
+.cb-gd.t{width:9px;height:1px;margin-left:-4px;background:var(--g)}
+.cb-gl{position:absolute;white-space:nowrap;font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#fff;background:var(--g);padding:3px 5px;border-radius:4px}
+
+/* skip button */
+#cb-skip{position:fixed;right:16px;bottom:16px;z-index:60;visibility:visible;display:flex;gap:8px;align-items:center;font:600 13px/1 system-ui,"Segoe UI",sans-serif;color:#e6edf5;background:rgba(15,22,34,.85);backdrop-filter:blur(8px);border:1px solid #1c2a3b;border-radius:999px;padding:10px 14px;cursor:pointer;transition:border-color .2s,transform .2s}
+#cb-skip:hover{border-color:#3cc8f0;transform:translateY(-2px)}
+#cb-skip:focus-visible{outline:2px solid #3cc8f0;outline-offset:2px}
+#cb-skip kbd{font:600 10px/1 ui-monospace,Consolas,monospace;color:#8ea0b5;border:1px solid #1c2a3b;border-radius:4px;padding:3px 5px}
+@media(max-width:767px){.cb-tag{font-size:10px}#cb-skip kbd{display:none}}
