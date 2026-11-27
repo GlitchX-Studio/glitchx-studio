@@ -40,4 +40,16 @@ assert.ok(h40.every((t, i) => !i || t - h40[i - 1] >= 2900), `40 fps: steps at l
 const w = win(); feed(60, 1, w);
 assert.equal(slow(w, 500), false, 'a single 500 ms hitch'); assert.deepEqual(feed(60, 5, w), [], 'one hitch alone never steps down');
 
+// job planning (sliced out too): a Services-like section, six cards (frame, heading, text) + tag + title, jobs in plan() order
+const fitSrc = src.slice(src.indexOf('function fit(sec)'), src.indexOf('// ---------- sections:'));
+const one = (kind, el, box) => ({ phase: kind === 'box' ? 0 : 1, tasks: [{ kind, el, box }] }), cards = [1, 2, 3, 4, 5, 6].map(i => ({ id: 'card' + i }));
+for (const cap of [8, 10]) {
+  const fit = new Function('Q', 'K', `${fitSrc}; return fit;`)({ sectionCursors: cap, sectionTime: 1 }, 1);
+  const sec = { jobs: [...cards.map(c => one('box', c)), one('type', 'tag'), one('type', 'h2'), ...cards.flatMap(c => [one('type', c.id + ' h3', c), one('lines', c.id + ' p', c)])] };
+  fit(sec);
+  const share = Math.ceil(20 / cap);
+  assert.ok(sec.jobs.length <= cap && sec.jobs.every(j => j.tasks.length <= share), `${cap} cursors: ${sec.jobs.map(j => j.tasks.length)}`);
+  for (const c of cards) assert.deepEqual(sec.jobs.find(j => j.tasks[0].el === c).tasks.map(t => t.el), [c, c.id + ' h3', c.id + ' p'].slice(0, share), `${cap} cursors: a card's cursor draws its frame, then its own text`);
+}
+
 console.log('motion + quality core: ok');

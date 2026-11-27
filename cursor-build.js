@@ -4,7 +4,7 @@
 'use strict';
 // ======================= SETTINGS =======================
 const MAX_ON_SCREEN = 40;    // extra jobs wait in a queue
-const SPEED = 1;             // multiplies every timing (0.5 = twice as fast, 2 = half speed)
+const SPEED = 0.7;           // multiplies every timing (0.5 = twice as fast, 2 = half speed)
 const FAILSAFE = 8000;       // a started section still unfinished after this pours in at once
 const LIQUID = 1;            // 0 = off … 1 = full: goo, distortion, wobble (each tier scales it by its `liquid`)
 const TRAILS = true;         // ribbon trail behind every cursor (its length is per tier)
@@ -25,7 +25,7 @@ const QUALITY = 'auto';      // 'auto' | 'high' | 'medium' | 'low'. ?quality=…
 const TIERS = {
   high:   { heroCursors: 30, sectionCursors: 20, startDelay: 2500, heroTime: 4500, sectionTime: 2500, liquid: 1,  goo: true,  trail: 200, trailRes: 1,  displace: true,  blur: true,  text: 'letters', bgRes: 8,  bgFps: 60, smoothScroll: true,  follower: 'liquid', hovers: 'spring', glass: 8, dpr: 2 },
   medium: { heroCursors: 15, sectionCursors: 10, startDelay: 2500, heroTime: 4000, sectionTime: 2200, liquid: .7, goo: false, trail: 110, trailRes: .5, displace: false, blur: false, text: 'words',   bgRes: 12, bgFps: 30, smoothScroll: true,  follower: 'simple', hovers: 'spring', glass: 4, dpr: 1.5 },
-  low:    { heroCursors: 6,  sectionCursors: 4,  startDelay: 1000, heroTime: 2600, sectionTime: 1600, liquid: 0,  goo: false, trail: 0,   trailRes: 1,  displace: false, blur: false, text: 'wipe',    bgRes: 0,  bgFps: 0,  smoothScroll: false, follower: 'none',   hovers: 'css',    glass: 0, dpr: 1 },
+  low:    { heroCursors: 12, sectionCursors: 8,  startDelay: 1000, heroTime: 2600, sectionTime: 1600, liquid: 0,  goo: false, trail: 0,   trailRes: 1,  displace: false, blur: false, text: 'wipe',    bgRes: 0,  bgFps: 0,  smoothScroll: false, follower: 'none',   hovers: 'css',    glass: 0, dpr: 1 },
 };
 const FPS = { low: 40, medium: 55, watch: 50 }; // benchmark under low → LOW, under medium → MEDIUM; live fps under watch → one tier down
 // ========================================================
@@ -837,7 +837,7 @@ function plan(sec) {
     if (kind) {
       el.classList.add('cb-t'); add(kind, el, { box });
       const j = jobs[jobs.length - 1];
-      if (kind === 'box' && !el.matches('.card')) j.phase = 1;   // images are content
+      if (kind === 'box' && el.matches('img, video, picture, canvas, iframe')) j.phase = 1; // images are content; frames (cards, data-build="box") come first so their text never queues behind another frame's text
       if (kind === 'trace' && r.width < 100) j.phase = 2;         // small icons are details
       if (kind === 'type' && getComputedStyle(el, '::after').content !== 'none') add('line', el, { box }); // underline
       if (LEAF.has(kind) || (kind === 'paint' && hasText(el))) return;
@@ -853,12 +853,20 @@ function plan(sec) {
 function fit(sec) { // the tier's cursor budget and build time, taken when the section starts (a step down applies to later sections)
   const jobs = sec.jobs, cap = Math.max(1, sec.hero ? Q.heroCursors : Q.sectionCursors);
   sec.T = (sec.hero ? Q.heroTime : Q.sectionTime) * K;
-  // drop helpers first, then merge neighbouring jobs (same kind preferred)
+  // drop helpers first, then hand a card's content to the cursor that draws the card (it never waits on another cursor),
+  // then merge neighbouring jobs (same kind preferred, but no cursor takes much more than its share:
+  // one cursor drawing every box of a section in a row kept their text waiting until the failsafe)
   for (let i = jobs.length - 1; jobs.length > cap && i >= 0; i--) if (jobs[i].helper) jobs.splice(i, 1);
+  const share = Math.ceil(jobs.reduce((n, j) => n + j.tasks.length, 0) / cap);
+  for (let i = 0; jobs.length > cap && i < jobs.length;) {
+    const box = jobs[i].tasks[0].box, home = box && jobs.find(j => j.tasks[0].el === box);
+    if (home && home !== jobs[i] && home.tasks.length + jobs[i].tasks.length <= share) home.tasks.push(...jobs.splice(i, 1)[0].tasks); else i++;
+  }
   while (jobs.length > cap) {
     let best = 0, score = Infinity;
     for (let i = 0; i < jobs.length - 1; i++) {
-      const s = jobs[i].tasks.length + jobs[i + 1].tasks.length + (jobs[i].tasks[0].kind === jobs[i + 1].tasks[0].kind ? 0 : 50);
+      const n = jobs[i].tasks.length + jobs[i + 1].tasks.length;
+      const s = n + (jobs[i].tasks[0].kind === jobs[i + 1].tasks[0].kind ? 0 : 50) + (n > share ? 1000 : 0);
       if (s < score) { score = s; best = i; }
     }
     jobs[best].tasks.push(...jobs.splice(best + 1, 1)[0].tasks);
@@ -1052,7 +1060,7 @@ function boot() {
   const t0 = performance.now(), show = () => { // the tier is final: start after what is left of its start delay
     watchFrom = performance.now() + 1000; loadLenis();
     const fonts = document.fonts ? Promise.race([document.fonts.ready, pause(2500)]) : Promise.resolve(); // ink letters are placed on the final font's layout
-    fonts.then(() => later(Math.max(0, Q.startDelay - (performance.now() - t0)), () => guard(() => { ready = true; sections.forEach(s => check(s)); })));
+    fonts.then(() => later(Math.max(0, Q.startDelay * K - (performance.now() - t0)), () => guard(() => { ready = true; sections.forEach(s => check(s)); })));
   };
   if (forced || tier === 'low') return show(); // nothing to measure
   bench().then(fps => guard(() => { if (window.cbDebug) window.cbDebug.bench = fps; setTier(lower(pickTier({ ...FACTS, fps }), tier), false); show(); }));
