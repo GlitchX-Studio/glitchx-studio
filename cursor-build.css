@@ -1,4 +1,4 @@
-/* Cursor Swarm: fake cursors build the page. Switch off by deleting the cursor-build lines in index.html <head>. */
+/* Cursor Swarm: fake cursors build the page, then everything moves on springs. Switch off by deleting the cursor-build lines in index.html <head>. */
 
 /* hide everything until a cursor builds it (visibility keeps the layout, so nothing jumps) */
 html.cb{position:relative;background:#070b12}
@@ -11,40 +11,53 @@ html.cb [data-r]:not(.in){opacity:1;transform:none;filter:none}
 html.cb .hero p,html.cb .hero .btn{animation:none}
 html.cb h1 .ch{animation:none;opacity:1;transform:none;filter:none}
 
-/* h2 underline is drawn by a cursor */
-html.cb h2::after{transition-duration:var(--cbt,.45s);transition-delay:0s}
-html.cb h2.in:not(.cb-line)::after{transform:scaleX(0)}
-html.cb h2.cb-line::after,html.cb.cb-done h2::after{transform:scaleX(1);visibility:visible}
+/* h2 underline: a cursor's pen draws it (--ul follows the pen) */
+html.cb h2::after{transform:scaleX(var(--ul,0));transition:none;visibility:visible}
+html.cb h2.cb-line::after,html.cb.cb-done h2::after{transform:scaleX(1)}
 html.cb nav a.cb-flash::after{transform:scaleX(1)}
 
-/* buttons get a primer coat, then a cursor paints the colour in */
-html.cb .btn::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(100deg,#c5d0dc,#eef3f8);transition:clip-path var(--cbt,.45s) cubic-bezier(.6,0,.2,1)}
+/* buttons get a primer coat; a cursor pours the colour in behind a liquid front (--cbw: what is left of the coat) */
+html.cb .btn::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(100deg,#c5d0dc,#eef3f8);clip-path:var(--cbw,none)}
 html.cb .btn.cb-paint::after{clip-path:inset(0 0 0 100%)}
 html.cb.cb-done .btn::after{display:none}
-html.cb .cb-now .btn::after,html.cb .cb-now h2::after{transition:none}
 html.cb .cb-drag{position:relative;z-index:5}
+
+/* liquid motion: springs drive these transforms, so CSS must not ease them as well */
+.cb-anim{transition-property:color,background-color,border-color,box-shadow!important}
+html.lq .btn:hover,html.lq .tags span:hover,html.lq .project:hover img{transform:none}
+html.lq #dot,html.lq #glow{left:0!important;top:0!important;transition:opacity .3s}
+html.lq #dot{margin:0!important}
+html.lq #dot.lq-big{background:#3cc8f02e;box-shadow:0 0 0 1px #3cc8f066}
+.liquid.lq-on{filter:saturate(140%)}
+.liquid.lq-on i{animation:none;background:none}
+.lq-bg{position:absolute;inset:0;width:100%;height:100%;visibility:visible}
+html.lenis,html.lenis body{height:auto}
+html.lenis{scroll-behavior:auto}
 
 /* overlay: pinned to the page so cursors stay on their targets while you scroll */
 .cb-layer{--g:#ff5ac8;position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;overflow:clip;pointer-events:none;z-index:50;visibility:visible}
 .cb-layer *{pointer-events:none}
+.cb-fx{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:49;visibility:visible}
 .cb-sec{position:absolute;inset:0}
 .cb-cur{position:absolute;left:0;top:0;will-change:transform}
 .cb-in{position:absolute;left:0;top:0;transform-origin:0 0}
 .cb-ico{position:absolute;width:24px;height:24px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5))}
 .cb-ico svg{display:block;width:24px;height:24px;overflow:visible}
-.cb-tag{position:absolute;left:15px;top:21px;white-space:nowrap;font:600 11px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:var(--c);background:rgba(7,11,18,.9);border:1px solid color-mix(in srgb,var(--c) 55%,transparent);padding:4px 7px;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.45),0 0 12px color-mix(in srgb,var(--c) 30%,transparent)}
+.cb-tag{position:absolute;left:15px;top:21px;transform-origin:0 0;white-space:nowrap;font:600 11px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:var(--c);background:rgba(7,11,18,.9);border:1px solid color-mix(in srgb,var(--c) 55%,transparent);padding:4px 7px;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.45),0 0 12px color-mix(in srgb,var(--c) 30%,transparent)}
 .cb-tag:empty{display:none}
-.cb-rip{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:2px solid var(--c);box-shadow:0 0 14px var(--c)}
 .cb-caret{position:absolute;width:2px;border-radius:1px;background:var(--c);box-shadow:0 0 8px var(--c)}
 .cb-caret.blink{animation:cb-blink .5s steps(1) infinite}
 @keyframes cb-blink{50%{opacity:0}}
+.cb-ink{position:absolute;white-space:pre;visibility:hidden;transform-origin:50% 100%}
+.cb-sheen{position:absolute;overflow:hidden}
+.cb-sheen>div{position:absolute;left:0;top:0;width:45%;height:100%;background:linear-gradient(100deg,transparent,#9fe8ff14 40%,#ffffff24 50%,#9fe8ff14 60%,transparent);mix-blend-mode:screen}
 
 /* selection box */
 .cb-sel{position:absolute}
 .cb-sel>*{position:absolute;left:0;top:0;transform-origin:0 0}
 .cb-sel .f{width:100%;height:100%;background:color-mix(in srgb,var(--c) 7%,transparent)}
-.cb-sel .x{width:100%;height:1px;background:var(--c)}
-.cb-sel .y{width:1px;height:100%;background:var(--c)}
+.cb-sel .x{width:0;height:1px;background:var(--c)}
+.cb-sel .y{width:1px;height:0;background:var(--c)}
 .cb-sel .k{width:8px;height:8px;margin:-4px 0 0 -4px;background:#070b12;border:1.5px solid var(--c);border-radius:2px}
 .cb-sel .l{margin:8px 0 0 8px;white-space:nowrap;font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#04121a;background:var(--c);padding:3px 5px;border-radius:4px}
 .cb-ring{position:absolute;border:2px solid var(--c);box-shadow:0 0 16px var(--c),inset 0 0 12px color-mix(in srgb,var(--c) 40%,transparent)}

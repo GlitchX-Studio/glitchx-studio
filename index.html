@@ -51,7 +51,8 @@ footer{border-top:1px solid var(--line);text-align:center;color:var(--muted);pad
 /* ===== motion ===== */
 html{scroll-behavior:smooth}
 body{overflow-x:hidden}
-.wrap,nav,footer{position:relative;z-index:1}
+.wrap,footer{position:relative;z-index:1}
+html{scroll-padding-top:49px} /* anchor jumps + keyboard focus land below the sticky nav (48px shrunk + border) */
 /* liquid background: blurred morphing blobs */
 .liquid{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;filter:blur(70px) saturate(140%);opacity:.55}
 .liquid i{position:absolute;width:45vmax;height:45vmax;background:var(--c);animation:morph 18s ease-in-out infinite alternate,drift var(--d) ease-in-out infinite alternate}
@@ -209,6 +210,7 @@ h2.in::after{transform:scaleX(1)}
 document.getElementById("y").textContent=new Date().getFullYear();
 
 const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const lq=()=>document.documentElement.classList.contains("lq"); // cursor-build.js runs its own spring motion
 const $$=s=>[...document.querySelectorAll(s)];
 
 // split hero title into animated letters
@@ -224,7 +226,7 @@ $$("[data-r]").forEach(e=>io.observe(e));
 
 // count-up stats
 $$(".stats b").forEach(b=>{const n=parseInt(b.textContent);if(isNaN(n))return;const suf=b.textContent.replace(/\d+/,"");
- new IntersectionObserver(([e],o)=>{if(!e.isIntersecting)return;o.disconnect();let t0=null;
+ new IntersectionObserver(([e],o)=>{if(!e.isIntersecting)return;o.disconnect();if(document.documentElement.matches(".cb:not(.cb-done)"))return;let t0=null; // a cursor types the number in
   const step=t=>{t0??=t;const p=Math.min((t-t0)/1500,1);b.textContent=Math.round(n*(1-Math.pow(1-p,3)))+suf;if(p<1)requestAnimationFrame(step)};
   calm?b.textContent=n+suf:requestAnimationFrame(step)}).observe(b)});
 
@@ -240,12 +242,12 @@ if(!calm){
  // card glow follow + 3D tilt
  $$(".card").forEach(c=>{c.addEventListener("pointermove",e=>{const r=c.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   c.style.setProperty("--x",x+"px");c.style.setProperty("--y",y+"px");
-  c.style.transform=`perspective(800px) rotateX(${(y/r.height-.5)*-10}deg) rotateY(${(x/r.width-.5)*10}deg) translateY(-4px)`});
-  c.addEventListener("pointerleave",()=>c.style.transform="")});
+  if(!lq())c.style.transform=`perspective(800px) rotateX(${(y/r.height-.5)*-10}deg) rotateY(${(x/r.width-.5)*10}deg) translateY(-4px)`});
+  c.addEventListener("pointerleave",()=>lq()||(c.style.transform=""))});
  // smooth cursor follower
  const glow=document.getElementById("glow"),dot=document.getElementById("dot");let mx=0,my=0,gx=0,gy=0;
- addEventListener("pointermove",e=>{mx=e.clientX;my=e.clientY;dot.style.opacity=glow.style.opacity=1;dot.style.left=mx+"px";dot.style.top=my+"px"});
- (function loop(){gx+=(mx-gx)*.08;gy+=(my-gy)*.08;glow.style.left=gx+"px";glow.style.top=gy+"px";requestAnimationFrame(loop)})();
+ addEventListener("pointermove",e=>{if(lq())return;mx=e.clientX;my=e.clientY;dot.style.opacity=glow.style.opacity=1;dot.style.left=mx+"px";dot.style.top=my+"px"});
+ (function loop(){if(lq())return;gx+=(mx-gx)*.08;gy+=(my-gy)*.08;glow.style.left=gx+"px";glow.style.top=gy+"px";requestAnimationFrame(loop)})();
  $$("a,.card").forEach(a=>{a.addEventListener("pointerenter",()=>dot.classList.add("big"));a.addEventListener("pointerleave",()=>dot.classList.remove("big"))});
  // hero parallax
  const hero=document.querySelector(".hero");

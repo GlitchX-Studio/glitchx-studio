@@ -1,130 +1,615 @@
-/* Cursor Swarm: a swarm of fake cursors builds the page in front of the visitor.
-   Switch off: delete the cursor-build lines in index.html <head>. */
+/* Cursor Swarm + liquid motion: a swarm of fake cursors builds the page, then the whole page moves on springs.
+   Switch off: delete the cursor-build lines in index.html <head> (the page falls back to its own simple motion). */
 (() => {
 'use strict';
 // ======================= SETTINGS =======================
-const START_DELAY = 2500;    // ms of empty page before the first cursors appear
+const START_DELAY = 2500;    // ms of empty page before the swarm arrives
 const HERO_CURSORS = 30;     // cursors for nav + hero
 const SECTION_CURSORS = 20;  // cursors for each section after that
 const MAX_ON_SCREEN = 40;    // extra jobs wait in a queue
 const HERO_TIME = 4500;      // ms to build nav + hero
 const SECTION_TIME = 2500;   // ms to build each later section
 const SPEED = 1;             // multiplies every timing (0.5 = twice as fast, 2 = half speed)
-const FAILSAFE = 8000;       // a started section still unfinished after this shows instantly
+const FAILSAFE = 8000;       // a started section still unfinished after this pours in at once
+const LIQUID = 1;            // 0 = off … 1 = full: goo, distortion, wobble
+const TRAILS = true;         // fading ribbon trail behind every cursor
+const SMOOTH_SCROLL = true;  // inertia scrolling (Lenis, loaded from the CDN below)
+const QUALITY = 'auto';      // 'auto' | 'high' | 'low'. auto: under ~50 fps in the first second → heavy filters off
 // ========================================================
+const LENIS_URL = 'https://cdn.jsdelivr.net/npm/lenis@1.3.27/dist/lenis.min.js';
+const LENIS_SRI = 'sha384-R18XzqnxvVLEF+BYfhpmDx30v7eP83fAckyfoRzK7/Uf6nGqufcmsk0eAKo7S3RU';
 
 const html = document.documentElement;
-clearTimeout(window.cbFail);
-if (!html.classList.contains('cb') || html.classList.contains('cb-done')) return;
-if (matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate) { html.classList.add('cb-done'); return; }
+if (!html.classList.contains('cb') || matchMedia('(prefers-reduced-motion: reduce)').matches) return void html.classList.add('cb-done');
+const BUILD = !html.classList.contains('cb-done'); // false: the head failsafe already showed the page, so liquid motion only
 
-const MOBILE = innerWidth < 768;
-const K = SPEED * (MOBILE ? 0.8 : 1);          // phones: a bit faster
-const COLORS = ['#3cc8f0', '#2ad4c6', '#9fe8ff', '#7aa8ff', '#5ee6ff'];
-const GUIDE = '#ff5ac8';
+const MOBILE = innerWidth < 768, HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const K = SPEED * (MOBILE ? 0.8 : 1);                 // phones: a bit faster
+const LQ = Math.max(0, Math.min(1, LIQUID));
+let HEAVY = QUALITY !== 'low' && !MOBILE && LQ > 0;   // blur + displacement filters (QUALITY auto may switch them off)
+const COLORS = ['#3cc8f0', '#2ad4c6', '#9fe8ff', '#7aa8ff', '#5ee6ff'], GUIDE = '#ff5ac8', ACCENT = '#3cc8f0';
 const STOP = new Error('cb-stop');
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.random() * a.length | 0];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const tr = (x, y) => `translate(${x}px,${y}px)`;
+const hyp = Math.hypot;
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
+const $$ = s => [...document.querySelectorAll(s)];
 const mk = (cls, parent, css) => { const e = document.createElement('div'); e.className = cls; if (css) Object.assign(e.style, css); parent.append(e); return e; };
+// shortcut: page coords read once per job, so a cursor on the sticky nav aims where it was if you scroll mid-hero-build; re-read per frame if that shows
 const docRect = el => { const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, r: r.right + scrollX, b: r.bottom + scrollY }; };
 
-// sine ease-in-out that overshoots ~4% at the end, then settles (human hand)
-const ease = t => { const v = 0.5 - Math.cos(Math.PI * t) / 2 - 1; return 1 + 2 * v * v * v + v * v; };
+// ---------- motion core: one spring, a few presets, ONE requestAnimationFrame loop ----------
+const SOFT = { k: 120, c: 18 }, SNAPPY = { k: 420, c: 34 }, BOUNCY = { k: 320, c: 13 }; // k stiffness, c damping (mass 1)
+const INK = { k: 230, c: 19 }, SETTLE = { k: 60, c: 13 }, WOBBLE = { k: 70, c: 6 };
+class Spring {
+  constructor(x = 0, p = SOFT) { this.x = this.t = x; this.v = 0; this.p = p; }
+  to(t, p) { this.t = t; if (p) this.p = p; return this; }
+  from(x) { this.x = x; return this; }                       // jump the value, keep the target and velocity
+  snap(x) { this.x = this.t = x; this.v = 0; return this; }
+  step(h) { this.v += ((this.t - this.x) * this.p.k - this.v * this.p.c) * h; this.x += this.v * h; }
+  get rest() { return Math.abs(this.t - this.x) < 2e-3 && Math.abs(this.v) < 2e-2; }
+}
+// a spring that settles in about `ms` (z < 1: overshoots a hair, then settles); used for sweeps and fills
+const timed = (ms, z = .8) => { const w = 4.6 / Math.max(.05, ms / 1000); return { k: w * w, c: 2 * z * w }; };
+const sub = (dt, f) => { const n = Math.ceil(dt * 240 - 1e-6) || 1; for (let i = 0; i < n; i++) f(dt / n); }; // fixed small steps: same motion at 60/120/144 Hz
 
-// curved path a -> b (cubic bezier bent sideways), sampled with the easing baked in
-function curvePts(a, b, curve = 0.22, n = 24) {
-  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, s = (Math.random() < .5 ? -1 : 1) * d * curve * rnd(.4, 1);
-  const nx = -dy / d * s, ny = dx / d * s;
-  const p1 = { x: a.x + dx * .3 + nx, y: a.y + dy * .3 + ny }, p2 = { x: a.x + dx * .7 + nx * .4, y: a.y + dy * .7 + ny * .4 };
-  const pts = [];
-  for (let i = 0; i <= n; i++) {
-    const t = ease(i / n), m = 1 - t, A = m * m * m, B = 3 * m * m * t, C = 3 * m * t * t, D = t * t * t;
-    pts.push({ x: A * a.x + B * p1.x + C * p2.x + D * b.x, y: A * a.y + B * p1.y + C * p2.y + D * b.y });
+const loop = new Set(); let raf = 0, last = 0;
+const every = f => (loop.add(f), wake(), f);
+function wake() { if (!raf && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+function frame(now) {
+  raf = 0;
+  const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now; // long frames (tab switch) never explode the physics
+  for (const f of loop) {
+    try { if (f(dt, now) === false) loop.delete(f); }
+    catch (e) { loop.delete(f); console.error('cursor-build:', e); if (f.vital) bail(); }
   }
-  return pts;
+  if (loop.size) raf = requestAnimationFrame(frame);
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else wake(); });
 
-// every animation and wait belongs to a section, so a section can be sped up or finished at once
-function track(sec, a) {
-  if (sec.done) { a.cancel(); throw STOP; }
-  a.playbackRate = sec.rate; sec.anims.add(a);
-  a.finished.then(() => sec.anims.delete(a), () => {});
-  return a;
+const timers = new Set(); // waits in loop time, so nothing needs its own timer
+const later = (ms, fn) => { const t = { at: performance.now() + ms, fn }; timers.add(t); return t; };
+const pause = ms => new Promise(r => later(ms, r));
+every((dt, now) => { for (const t of timers) if (now >= t.at) { timers.delete(t); t.fn(); } });
+
+// ---------- element motion: each animated element gets springs; one writer composes them ----------
+const ID = { x: 0, y: 0, s: 1, q: 0, r: 0, rx: 0, ry: 0, k: 0, o: 1, b: 0, d: 0 }; // q = squash (jelly), k = skew, b = blur, d = distortion
+const KEYS = Object.keys(ID);
+const moving = new Set();
+const ownTransform = el => el.getAnimations().some(a => a.effect && a.effect.getKeyframes().some(f => 'transform' in f));
+function mo(el) {
+  let m = el.cbm;
+  if (!m) { // its own animation + filter are read in the frame job, all at once (a read here mid-frame would force a style pass)
+    m = el.cbm = { el, ind: el.classList.contains('cb-ink') ? false : null, base: '' }; // ink letters are ours: nothing to read
+    for (const k in ID) m[k] = new Spring(ID[k], k === 'q' ? BOUNCY : k === 'd' ? WOBBLE : SNAPPY);
+  }
+  if (!moving.has(m)) { moving.add(m); el.classList.add('cb-anim'); }
+  return m;
 }
-const play = (sec, el, kf, ms, o) => track(sec, el.animate(kf, { duration: Math.max(1, ms), fill: 'both', ...o }));
-function wait(sec, ms) { const a = new Animation(new KeyframeEffect(null, null, Math.max(1, ms))); a.play(); return track(sec, a).finished; }
+const near = (s, v) => Math.abs(s.x - v) < 1e-3;
+function paint(m) {
+  const st = m.el.style, sx = m.s.x * (1 + m.q.x), sy = m.s.x * (1 - m.q.x);
+  const id = near(m.x, 0) && near(m.y, 0) && near(m.s, 1) && near(m.q, 0) && near(m.r, 0) && near(m.rx, 0) && near(m.ry, 0) && near(m.k, 0);
+  if (m.ind) { // element runs its own CSS transform animation (spinning logo, floating halo): use the separate properties
+    st.translate = id ? '' : `${m.x.x}px ${m.y.x}px`; st.rotate = id ? '' : m.r.x + 'deg'; st.scale = id ? '' : `${sx} ${sy}`;
+  } else st.transform = id ? '' : `translate(${m.x.x}px,${m.y.x}px) perspective(800px) rotateX(${m.rx.x}deg) rotateY(${m.ry.x}deg) rotate(${m.r.x}deg) skewX(${m.k.x}deg) scale(${sx},${sy})`;
+  st.opacity = m.o.x > .999 ? '' : clamp(m.o.x, 0, 1);
+  const f = [m.fid ? `url(#${m.fid.id})` : '', m.b.x > .05 ? `blur(${m.b.x.toFixed(2)}px)` : '', m.base].filter(Boolean).join(' ');
+  st.filter = f === m.base ? '' : f;
+}
+every(dt => {
+  for (const m of moving) if (m.ind == null) { const f = getComputedStyle(m.el).filter; m.ind = ownTransform(m.el); m.base = f === 'none' ? '' : f; } // reads first, then writes
+  for (const m of moving) {
+    const act = KEYS.map(k => m[k]).filter(s => s.v || s.x !== s.t); // springs exactly at rest cost nothing
+    sub(dt, h => { for (const s of act) s.step(h); });
+    if (Math.abs(m.d.x) > .05 || !m.d.rest) { // liquid distortion: borrow an SVG filter only while it wobbles
+      if (!m.fid && HEAVY) m.fid = pool.pop();
+      if (m.fid) m.fid.map.setAttribute('scale', m.d.x.toFixed(1));
+    } else if (m.fid) { pool.push(m.fid); m.fid = null; }
+    let done = !m.fid;
+    if (done) for (const k in ID) if (!m[k].rest || m[k].t !== ID[k]) { done = false; break; }
+    if (done) for (const k in ID) m[k].snap(ID[k]);
+    paint(m);
+    if (done) { moving.delete(m); m.el.classList.remove('cb-anim'); }
+  }
+});
 
-// ---------- cursor icons: [svg, hotspot x, hotspot y] in a 24px box ----------
-const OUT = (d, w = 1.5) => `<path d="${d}" fill="none" stroke="#0b1220" stroke-width="${w + 2}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="${w}" stroke-linecap="round"/>`;
-const FILL = d => `<path d="${d}" fill="#fff" stroke="#0b1220" stroke-width="1.3" stroke-linejoin="round"/>`;
-const ICONS = {
-  arrow: [FILL('M5.5 3.2v15.6c0 .5.6.7.9.4l3.5-3.4 2.4 5.5c.2.4.6.5 1 .4l1.7-.8c.4-.2.5-.6.4-1l-2.4-5.4h4.8c.5 0 .7-.6.4-.9L6.4 2.8c-.3-.3-.9-.1-.9.4z'), 5.6, 3.4],
-  ibeam: [OUT('M9 3.5c1.6 0 3 .6 3 2v13c0 1.4-1.4 2-3 2M15 3.5c-1.6 0-3 .6-3 2v13c0 1.4 1.4 2 3 2'), 12, 12],
-  hand: [FILL('M9 14.5V4.6a1.6 1.6 0 0 1 3.2 0v5.2a1.6 1.6 0 0 1 3.2 0v.8a1.6 1.6 0 0 1 3.2 0v1.4a1.5 1.5 0 0 1 3 0V15c0 3.6-2.7 6.5-6.3 6.5h-1.4c-2.1 0-3.5-.9-4.7-2.4l-3.6-4.1a1.6 1.6 0 0 1 2.4-2.1z') +
-    '<path d="M12.2 10v2.6M15.4 10.8v2M18.6 12.2v1.4" stroke="#0b1220" stroke-width="1" stroke-linecap="round"/>', 10.6, 3.2],
-  grab: [FILL('M7.6 13V8a1.5 1.5 0 0 1 3 0v3.2V5.6a1.5 1.5 0 0 1 3 0v5.6V6.2a1.5 1.5 0 0 1 3 0v5.2V8.4a1.5 1.5 0 0 1 3 0V15c0 3.6-2.6 6.4-6.2 6.4h-1.3c-2 0-3.4-.8-4.6-2.3l-3.4-4a1.5 1.5 0 0 1 2.3-1.9z'), 13, 12],
-  grabbing: [FILL('M7.6 13.4v-1.6a1.5 1.5 0 0 1 3 0v.6-1.8a1.5 1.5 0 0 1 3 0v1.6-1.2a1.5 1.5 0 0 1 3 0v1.4-.6a1.5 1.5 0 0 1 3 0V15c0 3.6-2.6 6.4-6.2 6.4h-1.3c-2 0-3.4-.8-4.6-2.3l-2.4-2.9a1.5 1.5 0 0 1 2.1-2z'), 13, 14],
-  cross: [OUT('M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21', 1.6) + '<circle cx="12" cy="12" r="1.6" fill="#fff" stroke="#0b1220" stroke-width="1"/>', 12, 12],
+// turbulence + displacement: an element seen through moving water. Pooled; heavy, so short and small.
+const pool = [];
+if (HEAVY) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true'); svg.dataset.build = 'none'; svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  svg.innerHTML = Array.from({ length: 6 }, (_, i) => `<filter id="lq-d${i}" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${(.011 + i * .002).toFixed(3)} ${(.028 + i * .004).toFixed(3)}" numOctaves="1" seed="${i + 3}"/><feDisplacementMap in="SourceGraphic" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter>`).join('');
+  document.body.append(svg);
+  svg.querySelectorAll('filter').forEach(f => pool.push({ id: f.id, map: f.lastChild }));
+}
+const distort = (el, amt) => { // big things (or low power) get a cheap jelly wobble instead of the filter
+  const r = el.getBoundingClientRect();
+  if (HEAVY && r.width * r.height < 2.5e5 && (pool.length || (el.cbm && el.cbm.fid))) mo(el).d.from(amt * LQ).to(0);
+  else { const m = mo(el); m.q.v = Math.max(m.q.v, amt * .012 * LQ); } // max, not +=: repeated kicks never pile up
 };
 
+// ---------- the whole page: inertia scroll, scroll stretch, living background, liquid mouse blob, springy hovers ----------
+const DRIFT = { k: 6, c: 3.2 }, POUR = { k: 10, c: 5.5 };
+const mouse = { x: -999, y: -999, vx: 0, vy: 0, on: false, t: 0 };
+addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  const dt = Math.max(.004, (e.timeStamp - mouse.t) / 1000);
+  mouse.vx = mouse.on ? (e.clientX - mouse.x) / dt : 0; mouse.vy = mouse.on ? (e.clientY - mouse.y) / dt : 0;
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = e.timeStamp; mouse.on = true;
+}, { passive: true });
+document.addEventListener('mouseleave', () => { mouse.on = false; });
+every(dt => { const f = Math.exp(-dt * 12); mouse.vx *= f; mouse.vy *= f; });
+const idle = el => !el.cbBusy && (!BUILD || html.classList.contains('cb-done') || !!el.closest('.cb-v'));
+
+// inertia scrolling; its step runs first in the frame so everything else sees this frame's scroll position
+if (SMOOTH_SCROLL) {
+  const s = document.createElement('script');
+  s.src = LENIS_URL; s.integrity = LENIS_SRI; s.crossOrigin = 'anonymous'; s.async = true;
+  s.onload = () => {
+    try {
+      const lenis = new Lenis({ anchors: true, lerp: .09 }), rest = [...loop]; // anchors: nav links glide (the native jump still sets the hash + focus point)
+      loop.clear(); every((dt, now) => { lenis.raf(now); }); rest.forEach(f => loop.add(f));
+    } catch (e) { console.warn('cursor-build: smooth scroll off:', e); }
+  };
+  document.head.append(s);
+}
+
+// scroll speed stretches the content a little; a spring brings it back when scrolling stops
+let scrollV = 0, lastY = scrollY;
+const skew = new Spring(0, SOFT), wraps = $$('.hero > .wrap, section > .wrap');
+every(dt => {
+  const y = scrollY; if (dt > 0) scrollV = (y - lastY) / dt; lastY = y;
+  skew.to(clamp(-scrollV * .0011, -2.2, 2.2));
+  sub(dt, h => skew.step(h));
+  const s = Math.abs(skew.x) < .01 ? 0 : +skew.x.toFixed(3);
+  for (const w of wraps) {
+    const v = w.cbBusy ? 0 : s; // never while cursors are building inside
+    if (v === w.cbSk) continue;
+    w.cbSk = v; w.style.transform = v ? `skewY(${v}deg) scaleY(${(1 + Math.abs(v) * .012).toFixed(4)})` : ''; w.style.willChange = v ? 'transform' : '';
+  }
+});
+
+// living liquid background: the .liquid blobs redrawn on a tiny canvas (CSS upscaling blurs it for free)
+const bg = (() => {
+  const liq = document.querySelector('.liquid'); if (!liq) return null;
+  liq.classList.add('lq-on');
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), M = () => Math.max(innerWidth, innerHeight);
+  cv.className = 'lq-bg'; cv.dataset.build = 'none'; liq.append(cv);
+  const blobs = [...liq.querySelectorAll('i')].map((i, n) => {
+    const cs = getComputedStyle(i), r = i.getBoundingClientRect(), c = cs.getPropertyValue('--c').trim();
+    return { i, rgb: /^#[0-9a-f]{6}$/i.test(c) ? rgb(c) : '60,200,240', a: +cs.opacity || 1, ph: n * 1.9,
+      hx: (r.left + r.width / 2) / innerWidth, hy: (r.top + r.height / 2) / innerHeight, hr: r.width / 2 / M(), fx: 0, fy: 0,
+      x: new Spring(0, DRIFT), y: new Spring(0, DRIFT), amt: new Spring(BUILD ? 0 : 1, POUR), grow: new Spring(BUILD ? .3 : 1, POUR) };
+  });
+  const inks = [], waves = [];
+  let W = 0, Hh = 0, sc = 8;
+  const size = () => { sc = HEAVY ? 8 : 12; W = cv.width = Math.ceil(innerWidth / sc); Hh = cv.height = Math.ceil(innerHeight / sc); };
+  size(); addEventListener('resize', size);
+  const spot = (x, y, r, c, a) => {
+    if (a < .004 || r < 1) return;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${c},${a})`); gr.addColorStop(.5, `rgba(${c},${a * .55})`); gr.addColorStop(1, `rgba(${c},0)`);
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  const stir = (x, y, vx, vy, k) => {
+    for (const b of blobs) {
+      const R = b.hr * M() * 1.25, d = hyp(x - b.fx - b.x.x, y - b.fy - b.y.x);
+      if (d < R) { const f = (1 - d / R) * k; b.x.v += vx * f; b.y.v += vy * f; }
+    }
+  };
+  every((dt, now) => {
+    const t = now / 1000, vw = innerWidth, vh = innerHeight, m = M();
+    if (mouse.on) stir(mouse.x, mouse.y, mouse.vx, mouse.vy, dt * 1.4);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, Hh);
+    g.setTransform(1 / sc, 0, 0, 1 / sc, 0, 0); g.globalCompositeOperation = 'lighter';
+    for (const b of blobs) {
+      b.fx = (b.hx + Math.sin(t * .11 + b.ph) * .07) * vw; b.fy = (b.hy + Math.cos(t * .09 + b.ph * 1.3) * .06) * vh;
+      if (b.grab) { b.x.to(b.grab.x - scrollX - b.fx); b.y.to(b.grab.y - scrollY - b.fy); } else { b.x.to(0); b.y.to(0); }
+      sub(dt, h => { b.x.step(h); b.y.step(h); b.amt.step(h); b.grow.step(h); });
+      spot(b.fx + b.x.x, b.fy + b.y.x, b.hr * m * 1.25 * b.grow.x * (1 + Math.sin(t * .27 + b.ph) * .07), b.rgb, b.a * clamp(b.amt.x, 0, 1.2));
+    }
+    for (let i = inks.length; i--;) {
+      const k = inks[i]; sub(dt, h => { k.r.step(h); k.a.step(h); });
+      if (k.a.x < .005) inks.splice(i, 1); else spot(k.x, k.y, k.r.x, k.c, k.a.x);
+    }
+    for (let i = waves.length; i--;) { // a section's background flows in behind a soft wave edge
+      const w = waves[i]; sub(dt, h => w.f.step(h));
+      const f = clamp(w.f.x, 0, 1); if (f > .985) { waves.splice(i, 1); continue; }
+      const top = w.y - scrollY, x0 = w.x - scrollX, edge = w.dir > 0 ? top + w.h : top, front = w.dir > 0 ? top + w.h * (1 - f) : top + w.h * f;
+      g.beginPath(); g.moveTo(x0, edge);
+      for (let x = 0; x <= w.w + 40; x += 40) g.lineTo(x0 + x, front + Math.sin(x / 170 + t * 2.2) * 22 * (1 - f * .5));
+      g.lineTo(x0 + w.w, edge); g.closePath();
+      const gr = g.createLinearGradient(0, front, 0, edge), a = .3 * (1 - f) * Math.min(1, f * 8);
+      gr.addColorStop(0, `rgba(60,200,240,${a})`); gr.addColorStop(1, 'rgba(60,200,240,0)');
+      g.fillStyle = gr; g.fill();
+    }
+  });
+  return {
+    size, stir,
+    blob: el => blobs.find(b => b.i === el),
+    show: el => blobs.forEach(b => { if (!el || b.i === el) { b.amt.to(1); b.grow.to(1); } }),
+    ink: (x, y, c, r) => inks.push({ x, y, c, r: new Spring(r, POUR).to(r * 2.4), a: new Spring(.9, { k: 2.2, c: 3 }).to(0) }),
+    wave(el, dir) {
+      const now = performance.now(); if (now - (el.cbWave || 0) < 1500) return; el.cbWave = now;
+      const r = docRect(el); waves.push({ x: r.x, y: r.y, w: r.w, h: Math.min(r.h, innerHeight * 1.2), dir, f: new Spring(0, { k: 7, c: 5 }).to(1) });
+    },
+  };
+})();
+if (bg) { // moving between built sections: the next one's background flows in
+  const wio = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting && (!BUILD || e.target.cbDone || html.classList.contains('cb-done'))) bg.wave(e.target, scrollV >= 0 ? 1 : -1);
+  }), { threshold: .15 });
+  $$('section, footer').forEach(s => wio.observe(s));
+}
+
+// real-mouse follower: a liquid blob that trails the pointer, stretches with speed and melts around buttons
+const dot = document.getElementById('dot'), glow = document.getElementById('glow');
+if (HOVER && dot && glow) {
+  const P = { x: new Spring(0, SNAPPY), y: new Spring(0, SNAPPY), w: new Spring(10, BOUNCY), h: new Spring(10, BOUNCY), r: new Spring(5, BOUNCY) };
+  const G = { x: new Spring(0, SOFT), y: new Spring(0, SOFT) }, st = new Spring(0, SNAPPY), all = [P.x, P.y, P.w, P.h, P.r, G.x, G.y, st];
+  let over = null, box = null, shown = false;
+  document.addEventListener('pointerover', e => {
+    over = e.target.closest ? e.target.closest('a, button, .card, .tags > *') : null;
+    box = null;
+    if (over && over.matches('.btn')) {
+      const r = over.getBoundingClientRect(), m = over.cbm;
+      box = { x: r.left + r.width / 2 - (m ? m.x.x : 0) + scrollX, y: r.top + r.height / 2 - (m ? m.y.x : 0) + scrollY, w: r.width, h: r.height, rad: parseFloat(getComputedStyle(over).borderTopLeftRadius) || 8 };
+    }
+  }, { passive: true });
+  every(dt => {
+    if (!mouse.on) { if (shown) { dot.style.opacity = glow.style.opacity = 0; shown = false; } return; }
+    if (!shown) { P.x.snap(mouse.x); P.y.snap(mouse.y); G.x.snap(mouse.x); G.y.snap(mouse.y); dot.style.opacity = glow.style.opacity = 1; shown = true; }
+    let tx = mouse.x, ty = mouse.y, w = 10, h = 10, r = 5;
+    if (box && over.isConnected) { // hug the button (and follow its magnetic pull)
+      const m = over.cbm, cx = box.x - scrollX + (m ? m.x.x : 0), cy = box.y - scrollY + (m ? m.y.x : 0);
+      tx = cx + (mouse.x - cx) * .12; ty = cy + (mouse.y - cy) * .12; w = box.w + 12; h = box.h + 12; r = box.rad + 6;
+    } else if (over) { w = h = 44; r = 22; }
+    dot.classList.toggle('lq-big', w > 12);
+    P.x.to(tx); P.y.to(ty); P.w.to(w); P.h.to(h); P.r.to(r); G.x.to(mouse.x); G.y.to(mouse.y);
+    st.to(Math.min(hyp(P.x.v, P.y.v) / 3200, .45) * (w > 12 ? .25 : 1));
+    sub(dt, k => all.forEach(s => s.step(k)));
+    const a = Math.atan2(P.y.v, P.x.v);
+    dot.style.width = Math.max(2, P.w.x) + 'px'; dot.style.height = Math.max(2, P.h.x) + 'px'; dot.style.borderRadius = Math.max(1, P.r.x) + 'px';
+    dot.style.transform = `translate(${P.x.x}px,${P.y.x}px) translate(-50%,-50%) rotate(${a}rad) scale(${1 + st.x},${1 - st.x * .5}) rotate(${-a}rad)`;
+    glow.style.transform = `translate(${G.x.x}px,${G.y.x}px)`;
+  });
+}
+
+// hovers: magnetic jelly buttons, springy card tilt, elastic tags, liquid ripple on images
+if (HOVER) {
+  $$('.btn').forEach(b => {
+    b.addEventListener('pointerenter', () => { if (!idle(b)) return; const m = mo(b); m.y.to(-3, SNAPPY); m.q.v += 2.6 * LQ; });
+    b.addEventListener('pointermove', e => {
+      if (!idle(b)) return;
+      const m = mo(b), r = b.getBoundingClientRect();
+      m.x.to((e.clientX - (r.left + r.width / 2 - m.x.x)) * .28, SNAPPY); m.y.to((e.clientY - (r.top + r.height / 2 - m.y.x)) * .35 - 3, SNAPPY);
+    });
+    b.addEventListener('pointerleave', () => { if (!b.cbm || b.cbBusy) return; const m = mo(b); m.x.to(0, BOUNCY); m.y.to(0, BOUNCY); m.q.v -= 1.8 * LQ; });
+  });
+  $$('.card').forEach(c => {
+    c.addEventListener('pointermove', e => {
+      if (!idle(c)) return;
+      const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5, m = mo(c);
+      m.rx.to(-y * 10, SNAPPY); m.ry.to(x * 10, SNAPPY); m.y.to(-4, SNAPPY);
+    });
+    c.addEventListener('pointerleave', () => { if (!c.cbm || c.cbBusy) return; const m = mo(c); m.rx.to(0, BOUNCY); m.ry.to(0, BOUNCY); m.y.to(0, BOUNCY); });
+  });
+  $$('.tags > *').forEach(t => {
+    t.addEventListener('pointerenter', () => { if (!idle(t)) return; const m = mo(t); m.y.to(-4, BOUNCY); m.s.to(1.08, BOUNCY); m.q.v += 2 * LQ; });
+    t.addEventListener('pointerleave', () => { if (!t.cbm || t.cbBusy) return; const m = mo(t); m.y.to(0, BOUNCY); m.s.to(1, BOUNCY); });
+  });
+  $$('.project img').forEach(img => {
+    img.addEventListener('pointerenter', () => { if (!idle(img)) return; mo(img).s.to(1.06, SOFT); distort(img, 16); });
+    img.addEventListener('pointermove', e => { const v = hyp(e.movementX, e.movementY); if (v > 8 && idle(img)) distort(img, Math.min(22, v * .8)); });
+    img.addEventListener('pointerleave', () => { if (img.cbm && !img.cbBusy) mo(img).s.to(1, SOFT); });
+  });
+}
+
+// QUALITY auto: median frame time of the first second; slower than ~50 fps drops the heavy filters
+if (QUALITY === 'auto' && HEAVY) {
+  const ft = []; let t0 = 0;
+  every((dt, now) => {
+    if (!t0) { t0 = now; return; }
+    ft.push(dt); if (now - t0 < 1000) return;
+    ft.sort((a, b) => a - b);
+    if (ft[ft.length >> 1] > .02) { HEAVY = false; pool.length = 0; if (bg) bg.size(); console.info('cursor-build: under 50 fps, heavy effects off'); }
+    return false;
+  });
+}
+
+// ======================= THE SWARM =======================
+const SCHOOL = { k: 26, c: 6 }, TAG = { k: 170, c: 13 }, FOLLOW = { k: 900, c: 55 }, DRIP = { k: 120, c: 10 }, CARRY = { k: 260, c: 20 };
+const curs = new Set(), goo = [], rings = [], waiters = new Set();
+
+// waits run on each section's own clock, so a section can fast-forward (or stop) as a whole
+function until(sec, ok) { return sec && sec.done ? Promise.reject(STOP) : new Promise((res, rej) => waiters.add({ sec, ok, res, rej })); }
+const wait = (sec, ms) => { const t = sec.clock + ms; return until(sec, () => sec.clock >= t); };
+function stopWaiters(sec) { for (const w of waiters) if (w.sec === sec) { waiters.delete(w); w.rej(STOP); } }
+// progress 0→1 on a spring that settles in about `ms` (z < 1 overshoots a hair); f(u) runs every frame
+function drive(c, ms, f, z = .8) {
+  const s = new Spring(0, timed(c.d(ms), z)).to(1), d = { s, f };
+  c.drv = d; f(0);
+  return until(c.sec, () => s.rest).finally(() => { if (c.drv === d) c.drv = null; });
+}
+
 // ---------- cursors ----------
-let layer, live = 0;
+let live = 0;
 const queue = [];
 const slot = () => live < MAX_ON_SCREEN ? (live++, Promise.resolve()) : new Promise(r => queue.push(r));
 const free = () => { const next = queue.shift(); next ? next() : live--; };
 
-function cursor(sec, color, at) {
+function cursor(sec, color) {
   const el = mk('cb-cur', sec.layer), inner = mk('cb-in', el), ico = mk('cb-ico', inner), tag = document.createElement('span');
-  tag.className = 'cb-tag'; inner.append(tag);
-  el.style.setProperty('--c', color); el.style.transform = tr(at.x, at.y);
-  const c = { sec, el, inner, ico, tag, color, x: at.x, y: at.y, icon: '', speed: rnd(.82, 1.2), fit: 1 };
+  tag.className = 'cb-tag'; inner.append(tag); el.style.setProperty('--c', color);
+  const S = sec.school, b = sec.blob && sec.blob.rs.t > .5 ? sec.blob : null; // hero: droplets split off the arrival blob
+  const x = b ? b.x : S.x.x + rnd(-30, 30), y = b ? b.y : S.y.x + rnd(-30, 30), a = rnd(0, 6.283), v = b ? rnd(380, 760) : 0;
+  const c = { sec, el, inner, ico, tag, color, rgb: rgb(color), x, y, ax: x, ay: y, fx: 0, fy: 0, sp: SCHOOL, mode: 'school',
+    vx: Math.cos(a) * v + (b ? 0 : (S.x.t - S.x.x) * .9), vy: Math.sin(a) * v + (b ? 0 : (S.y.t - S.y.x) * .9),
+    orbit: { r: rnd(24, 96), a, w: rnd(1.5, 2.6) }, icon: '', trail: [], speed: rnd(.82, 1.2), fit: 1,
+    press: new Spring(1, SNAPPY), drop: new Spring(0, SOFT), fade: new Spring(1, SNAPPY), st: new Spring(0, SNAPPY), tilt: new Spring(0, SNAPPY),
+    tgx: new Spring(x, TAG), tgy: new Spring(y, TAG) };
   c.d = ms => ms * K * c.speed * c.fit;
-  play(sec, inner, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], 260 * K, { easing: 'cubic-bezier(.2,.9,.3,1.3)' });
+  if (b) { c.drop.snap(1); c.morph = sec.clock + rnd(120, 380) * K; b.rs.to(Math.max(0, b.rs.t - b.r0 * 1.3 / sec.jobs.length)); }
+  else if (sec.hero) c.press.snap(0).to(1, BOUNCY); // no goo (LIQUID 0): pop in
+  look(c, 'arrow');
+  curs.add(c);
   return c;
 }
-function look(c, icon, label) {
-  if (c.icon !== icon) {
-    const [svg, hx, hy] = ICONS[c.icon = icon];
-    c.ico.innerHTML = `<svg viewBox="0 0 24 24">${svg}</svg>`;
-    Object.assign(c.ico.style, { left: -hx + 'px', top: -hy + 'px', transformOrigin: `${hx}px ${hy}px` });
+function kill(c, now) { // now: gone at once (off screen); else it melts into a droplet and shrinks away
+  if (now) { c.el.remove(); curs.delete(c); } else if (!c.dying) { c.dying = true; c.drop.to(1, SNAPPY); }
+}
+const ring = (x, y, rgbS, to = 30) => rings.push({ x, y, rgb: rgbS, to, ph: rnd(0, 6), r: new Spring(3, { k: 60, c: 9 }).to(to) });
+const press = c => (c.press.to(.78, SNAPPY), until(c.sec, () => c.press.x < .8));
+const release = c => (c.press.to(1, BOUNCY), until(c.sec, () => c.press.x > .96));
+async function click(c) {
+  await wait(c.sec, c.d(rnd(60, 150))); await press(c); ring(c.x, c.y, c.rgb, 26);
+  const u = document.elementFromPoint(c.x - scrollX, c.y - scrollY), r = u && u.getBoundingClientRect();
+  if (r && r.width * r.height < 9e4) distort(u, 14); // the ripple bends the small thing under it (never a whole section)
+  await release(c);
+}
+
+// a real hand: one fast curved swoop that lands a little off, then small slower corrections
+async function goTo(c, p) {
+  const dx = p.x - c.x, dy = p.y - c.y, d = hyp(dx, dy);
+  c.mode = 'aim';
+  if (d > 3) {
+    const T = c.d(clamp(300 + d * .32, 380, 950)) / 1000 * .8, w = 4.4 / T, ux = dx / d, uy = dy / d, miss = d * rnd(.03, .07);
+    const kick = d * w * rnd(.18, .3) * (Math.random() < .5 ? -1 : 1); // sideways push: the path curves
+    c.vx -= uy * kick; c.vy += ux * kick;
+    c.sp = { k: w * w, c: 2 * .72 * w };
+    c.ax = p.x + ux * miss * rnd(-.3, 1) - uy * miss * rnd(-1, 1); c.ay = p.y + uy * miss * rnd(-.3, 1) + ux * miss * rnd(-1, 1);
+    await until(c.sec, () => hyp(c.ax - c.x, c.ay - c.y) < Math.max(4, miss * 1.3));
+    const w2 = w * .75; c.sp = { k: w2 * w2, c: 2 * .9 * w2 };
+    c.ax = p.x + rnd(-2, 2); c.ay = p.y + rnd(-2, 2);
+    await until(c.sec, () => hyp(c.ax - c.x, c.ay - c.y) < 1.6);
+  } else c.sp = SNAPPY;
+  c.ax = p.x; c.ay = p.y;
+  await until(c.sec, () => hyp(p.x - c.x, p.y - c.y) < .7 && hyp(c.vx, c.vy) < 40);
+}
+// departure: the cursor melts into a droplet that drips into what it built and splashes
+async function bye(c, el) {
+  c.drop.to(1, SNAPPY);
+  await until(c.sec, () => c.drop.x > .85);
+  const R = LQ && el && el.isConnected ? docRect(el) : null;
+  if (R && R.w && R.h) {
+    c.mode = 'drip'; c.sp = DRIP; c.ax = clamp(c.x, R.x + 4, R.r - 4); c.ay = clamp(c.y + 26, R.y + 4, R.b - 4); c.vy += 160;
+    await until(c.sec, () => hyp(c.ax - c.x, c.ay - c.y) < 4);
+    for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + rnd(-1.3, 1.3), v = rnd(90, 230); goo.push({ x: c.x, y: c.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rnd(1.5, 3), rgb: c.rgb, fly: true }); }
+    ring(c.x, c.y, c.rgb, 16);
+    const m = mo(el); m.q.v += .9 * LQ; m.y.v += 40 * LQ;
   }
-  if (label != null) c.tag.textContent = label;
+  kill(c);
 }
-function glide(c, pts, ms, easing = 'linear') {
-  const last = pts[pts.length - 1]; c.x = last.x; c.y = last.y;
-  return play(c.sec, c.el, pts.map(p => ({ transform: tr(p.x, p.y), ...(p.o != null && { offset: p.o }) })), ms, { easing }).finished;
+// an item lands in its slot: it wobbles, and a ripple runs through its neighbours as if the page were liquid
+function land(el) {
+  mo(el).q.v += 1.4 * LQ;
+  const p = el.parentElement; if (!LQ || !p || !p.matches('.grid, .tags, .stats, ul, ol')) return;
+  const a = el.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  for (const n of p.children) {
+    if (n === el || !n.classList.contains('cb-v')) continue;
+    const b = n.getBoundingClientRect(), d = hyp(b.left + b.width / 2 - ax, b.top + b.height / 2 - ay);
+    if (d < 700) later(d * .45, () => { const k = mo(n); k.y.v += 160 * (1 - d / 750) * LQ; k.q.v += .5 * LQ; });
+  }
 }
-function goTo(c, p, curve) {
-  const d = Math.hypot(p.x - c.x, p.y - c.y);
-  return glide(c, curvePts(c, p, curve), c.d(clamp(300 + d * .32, 380, 950)));
+
+// ---------- liquid shapes ----------
+// wobbly circle as a clip-path (px in the element box); the wobble is what makes an edge read as liquid
+function blob(cx, cy, r, ph, wob) {
+  const p = [];
+  for (let i = 0; i < 40; i++) {
+    const a = i / 40 * 6.2832, rr = Math.max(0, r * (1 + wob * (Math.sin(a * 3 + ph) * .6 + Math.sin(a * 5 - ph * 1.3) * .4)));
+    p.push(`${(cx + Math.cos(a) * rr).toFixed(1)}px ${(cy + Math.sin(a) * rr).toFixed(1)}px`);
+  }
+  return `polygon(${p})`;
 }
-const press = c => play(c.sec, c.ico, [{ transform: 'scale(1)' }, { transform: 'scale(.78)' }], c.d(90)).finished;
-const release = c => play(c.sec, c.ico, [{ transform: 'scale(.78)' }, { transform: 'scale(1)' }], c.d(150), { easing: 'cubic-bezier(.3,1.6,.5,1)' }).finished;
-function ripple(c) {
-  const r = mk('cb-rip', c.sec.layer, { left: c.x + 'px', top: c.y + 'px' });
-  r.style.setProperty('--c', c.color);
-  play(c.sec, r, [{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(1.7)', opacity: 0 }], c.d(520), { easing: 'cubic-bezier(.2,.8,.2,1)' })
-    .finished.then(() => r.remove(), () => r.remove());
+function pie(th) { // ring drawn so far, as a pie-shaped clip
+  const p = ['50% 50%'];
+  for (let j = 0; j <= 24; j++) { const a = -Math.PI / 2 + th * j / 24; p.push(`${(50 + 75 * Math.cos(a)).toFixed(2)}% ${(50 + 75 * Math.sin(a)).toFixed(2)}%`); }
+  return `polygon(${p})`;
 }
-async function click(c) { await wait(c.sec, c.d(rnd(80, 180))); await press(c); ripple(c); await release(c); }
-async function bye(c) {
-  ripple(c);
-  await play(c.sec, c.inner, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.3)' }], c.d(260), { delay: c.d(60), easing: 'cubic-bezier(.5,0,.75,0)' }).finished;
+function front(x, w, h, ph) { // what is left of a button's primer coat: everything right of a wobbling liquid front at x
+  const p = [];
+  for (let i = 0; i <= 8; i++) p.push(`${(x + Math.sin(i * .9 + ph) * 5 * LQ).toFixed(1)}px ${(h * i / 8).toFixed(1)}px`);
+  return `polygon(${w + 20}px 0px, ${p}, ${w + 20}px ${h}px)`;
 }
-// start point just outside the screen edge nearest the target (document coords)
-function edge(r) {
-  const vw = innerWidth, vh = innerHeight, cx = clamp(r.left + r.width / 2, 0, vw), cy = clamp(r.top + r.height / 2, 0, vh);
-  const d = [cx, vw - cx, cy, vh - cy], order = [0, 1, 2, 3].sort((a, b) => d[a] - d[b]), e = order[Math.random() < .7 ? 0 : 1];
-  const along = (v, max) => clamp(v + rnd(-180, 180), 20, max - 20);
-  const p = e === 0 ? { x: -40, y: along(cy, vh) } : e === 1 ? { x: vw + 40, y: along(cy, vh) } : e === 2 ? { x: along(cx, vw), y: -40 } : { x: along(cx, vw), y: vh + 40 };
-  return { x: p.x + scrollX, y: p.y + scrollY };
+
+// ---------- ink letters: one overlay letter per character, exactly where the browser laid out the real text ----------
+function inkify(el, sec) {
+  const out = [], rg = document.createRange(), sx = scrollX, sy = scrollY, tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n; (n = tw.nextNode());) {
+    const cs = getComputedStyle(n.parentElement); let i = 0;
+    for (const ch of n.data) {
+      if (ch.trim()) {
+        rg.setStart(n, i); rg.setEnd(n, i + ch.length);
+        const r = rg.getClientRects()[0];
+        if (r && r.width) out.push({ ch, cs, x: r.left + sx, y: r.top + sy, w: r.width, h: r.height });
+      }
+      i += ch.length;
+    }
+  }
+  for (const o of out) {
+    const s = o.s = document.createElement('span'), cs = o.cs;
+    s.className = 'cb-ink'; s.textContent = o.ch;
+    Object.assign(s.style, { left: o.x + 'px', top: o.y + 'px', lineHeight: o.h + 'px', height: o.h + 'px', fontStyle: cs.fontStyle, fontWeight: cs.fontWeight,
+      fontSize: cs.fontSize, fontFamily: cs.fontFamily, fontStretch: cs.fontStretch, letterSpacing: cs.letterSpacing, textTransform: cs.textTransform,
+      color: /transparent|, 0\)$/.test(cs.color) ? ACCENT : cs.color });
+    sec.layer.append(s);
+  }
+  for (const o of out) { rg.selectNodeContents(o.s); const r = rg.getBoundingClientRect(); o.dx = o.x - (r.left + sx); o.dy = o.y - (r.top + sy); } // one layout for all
+  for (const o of out) if (Math.abs(o.dx) > .1 || Math.abs(o.dy) > .1) { o.s.style.left = o.x + o.dx + 'px'; o.s.style.top = o.y + o.dy + 'px'; }
+  return out;
 }
-// off-screen point at the side, where a dragged item is picked up
-function side(el) {
-  const r = el.getBoundingClientRect(), left = r.left + r.width / 2 < innerWidth / 2;
-  return { x: (left ? -r.width / 2 - 40 : innerWidth + r.width / 2 + 40) + scrollX, y: r.top + r.height / 2 + rnd(-70, 70) + scrollY, left };
+// one letter flows in on springs: rises, un-skews and (big text) un-blurs, overshooting a hair
+function pour1(o, big) {
+  o.s.style.visibility = 'visible';
+  const m = mo(o.s), em = o.h || 20;
+  m.y.from(em * (big ? .55 : .4)).to(0, INK); m.k.from(-14 * Math.max(.3, LQ)).to(0, INK); m.o.from(0).to(1, SNAPPY);
+  if (HEAVY && big && em > 18) m.b.from(em * .12).to(0, SNAPPY);
+}
+async function inked(c, t) { // overlay letters settled: the real text takes over, crisp
+  if (!t.ink) return;
+  await until(c.sec, () => t.ink.every(o => !moving.has(o.s.cbm)));
+  t.el.classList.add('cb-v'); t.ink.forEach(o => o.s.remove()); t.ink = null;
+}
+
+// ---------- every frame: flocking, hand physics, squash & stretch, swinging tags ----------
+function stepCursor(c, dt, now, mx, my) {
+  const sec = c.sec, dtS = dt * sec.rate.x;
+  if (c.drv) { sub(dtS, h => c.drv.s.step(h)); c.drv.f(c.drv.s.x); }
+  if (c.mode === 'school') { // each fish circles the school's centre at its own radius
+    const S = sec.school, o = c.orbit; o.a += o.w * S.spin * dtS;
+    c.ax = S.x.x + Math.cos(o.a) * o.r; c.ay = S.y.x + Math.sin(o.a) * o.r * .6; c.sp = SCHOOL;
+  }
+  if (c.morph && sec.clock >= c.morph) { c.morph = 0; c.drop.to(0, SOFT); } // droplet → cursor
+  if (c.dying && c.drop.x > .7) c.fade.to(0, SNAPPY);
+  // keep apart and curve round the visitor's mouse; fades out near the target, where precision wins
+  const care = c.mode === 'aim' ? clamp(hyp(c.ax - c.x, c.ay - c.y) / 140, 0, 1) : c.mode === 'school' ? 1 : 0;
+  let fx = c.fx * care, fy = c.fy * care;
+  const dx = c.x - mx, dy = c.y - my, d = hyp(dx, dy);
+  if (d < 120 && care) { const f = (1 - d / 120) ** 2 * 5200 * care / (d || 1); fx += (dx - dy * .5) * f; fy += (dy + dx * .5) * f; }
+  const pvx = c.vx, pvy = c.vy, sw = c.mode === 'swirl' ? c.swirl : 0;
+  sub(dtS, h => {
+    let ax = (c.ax - c.x) * c.sp.k - c.vx * c.sp.c + fx, ay = (c.ay - c.y) * c.sp.k - c.vy * c.sp.c + fy;
+    if (sw) { ax -= (c.y - c.ay) * 16 * sw; ay += (c.x - c.ax) * 16 * sw; }
+    c.vx += ax * h; c.vy += ay * h; c.x += c.vx * h; c.y += c.vy * h;
+    c.press.step(h); c.drop.step(h); c.fade.step(h); c.st.step(h); c.tilt.step(h); c.tgx.step(h); c.tgy.step(h);
+  });
+  if (c.carry) { const { m, G } = c.carry; mo(m.el); m.x.to(c.x - G.x, CARRY); m.y.to(c.y - G.y, CARRY); m.r.to(clamp(c.vx * .012, -14, 14), CARRY); }
+  const sp = hyp(c.vx, c.vy), ang = Math.atan2(c.vy, c.vx);
+  const lat = dtS > 0 ? (c.vx * (c.vy - pvy) - c.vy * (c.vx - pvx)) / dtS / (sp + 60) : 0; // sideways acceleration: lean into turns
+  c.st.to(Math.min(sp / 2600, .32) * LQ); c.tilt.to(clamp(lat * .005, -16, 16) * LQ); c.tgx.to(c.x); c.tgy.to(c.y);
+  const icon = c.dying ? 0 : Math.max(0, c.press.x * (1 - c.drop.x));
+  c.el.style.transform = `translate(${c.x.toFixed(2)}px,${c.y.toFixed(2)}px)`;
+  c.ico.style.transform = `rotate(${ang}rad) scale(${1 + c.st.x},${1 - c.st.x * .45}) rotate(${-ang}rad) rotate(${c.tilt.x}deg) scale(${icon})`;
+  const ox = clamp(c.tgx.x - c.x, -36, 36), oy = clamp(c.tgy.x - c.y, -36, 36);
+  c.tag.style.transform = `translate(${ox}px,${oy}px) rotate(${clamp(-ox * .7, -18, 18)}deg) scale(${Math.max(0, 1 - c.drop.x * 1.4)})`;
+  if (TRAILS) {
+    const tr = c.trail, p = tr[tr.length - 1];
+    if (!p || hyp(p.x - c.x, p.y - c.y) > .7) tr.push({ x: c.x, y: c.y, t: now });
+    while (tr.length && now - tr[0].t > 200) tr.shift();
+  }
+  if (sp > 500 && bg) bg.stir(c.x - scrollX, c.y - scrollY, c.vx, c.vy, dt * .25); // the swarm stirs the background
+  if (c.dying && c.fade.x < .03) { c.el.remove(); curs.delete(c); }
+}
+
+function swarmFrame(dt, now) {
+  for (const s of sections) if (s.started) {
+    sub(dt, h => s.rate.step(h));
+    if (!s.done) s.clock += dt * 1000 * s.rate.x;
+    if (s.school) sub(dt * s.rate.x, h => { s.school.x.step(h); s.school.y.step(h); });
+  }
+  if (Math.abs(scrollV) > 2600) { wasFast = true; sections.forEach(s => s.started && !s.done && inView(s) && hurry(s)); } // fast scroll: fast-forward
+  else if (wasFast) { wasFast = false; sections.forEach(s => check(s)); }
+  const list = [...curs], mx = mouse.on ? mouse.x + scrollX : -1e5, my = mouse.y + scrollY;
+  for (const c of list) c.fx = c.fy = 0;
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { // separation + (in a school) alignment
+    const a = list[i], b = list[j], dx = b.x - a.x, dy = b.y - a.y, d = hyp(dx, dy);
+    if (d > 80 || d < .01 || a.dying || b.dying) continue;
+    if (d < 32) { const f = (32 - d) / 32 * 1400 / d; a.fx -= dx * f; a.fy -= dy * f; b.fx += dx * f; b.fy += dy * f; }
+    if (a.mode === 'school' && b.mode === 'school') { const ex = (b.vx - a.vx) * .9, ey = (b.vy - a.vy) * .9; a.fx += ex; a.fy += ey; b.fx -= ex; b.fy -= ey; }
+  }
+  for (const c of list) stepCursor(c, dt, now, mx, my);
+  for (let i = goo.length; i--;) { // free goo: the arrival blob, splashes, the finale blob
+    const g = goo[i];
+    sub(dt, h => {
+      if (g.rs) g.rs.step(h);
+      if (g.q) g.q.step(h);
+      if (g.fall != null) { // falls, stretched, then lands with a squash
+        g.vy += 3400 * h; g.y += g.vy * h; g.q.to(-Math.min(g.vy / 5000, .28));
+        if (g.y >= g.fall) { g.y = g.fall; g.fall = null; g.vy = 0; g.q.to(0); g.q.v += 7 * LQ; }
+      }
+      if (g.fly) { g.vy += 900 * h; g.x += g.vx * h; g.y += g.vy * h; g.r *= Math.exp(-2.6 * h); }
+    });
+    if ((g.fly && g.r < .35) || (g.rs && g.rs.t <= 0 && g.rs.x < .3)) goo.splice(i, 1);
+  }
+  for (let i = rings.length; i--;) { const k = rings[i]; sub(dt, h => k.r.step(h)); if (k.r.x > k.to * .97 || k.r.rest) rings.splice(i, 1); }
+  for (const w of waiters) { let ok; try { ok = w.ok(); } catch { ok = true; } if (ok) { waiters.delete(w); w.res(); } }
+  drawFx();
+  if (html.classList.contains('cb-done') && !curs.size && !goo.length && !rings.length) { fx.remove(); later(1500, () => layer.remove()); return false; }
+}
+
+// ---------- one canvas for all of it: ribbon trails, goo, liquid ripples, pen tips ----------
+let fx, fg, dpr = 1;
+function fxSize() { dpr = Math.min(devicePixelRatio || 1, HEAVY ? 2 : 1); fx.width = html.clientWidth * dpr; fx.height = html.clientHeight * dpr; } // viewport without the scrollbar = the fixed canvas's CSS box
+function ribbon(g, pts, rgbS, W) { // tapered: nothing at the tail, W wide at the cursor
+  const n = pts.length, L = [], R = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], dx = b.x - a.x, dy = b.y - a.y, d = hyp(dx, dy) || 1, w = W * (i / (n - 1)) ** 1.3 / 2;
+    L.push([pts[i].x - dy / d * w, pts[i].y + dx / d * w]); R.push([pts[i].x + dy / d * w, pts[i].y - dx / d * w]);
+  }
+  const gr = g.createLinearGradient(pts[0].x, pts[0].y, pts[n - 1].x, pts[n - 1].y);
+  gr.addColorStop(0, `rgba(${rgbS},0)`); gr.addColorStop(1, `rgba(${rgbS},.6)`);
+  g.fillStyle = gr; g.beginPath(); g.moveTo(L[0][0], L[0][1]);
+  for (const p of L) g.lineTo(p[0], p[1]);
+  for (let i = R.length; i--;) g.lineTo(R[i][0], R[i][1]);
+  g.closePath(); g.fill();
+}
+function bridge(g, a, b) { // liquid neck between two nearby circles (a is the bigger one); thins out and snaps as they part
+  const d = hyp(b.x - a.x, b.y - a.y), r1 = a.r, r2 = b.r, maxD = (r1 + r2) * 2.2;
+  if (d > maxD || d <= r1 - r2 || r2 < .5) return;
+  let u1 = 0, u2 = 0;
+  if (d < r1 + r2) { u1 = Math.acos(clamp((r1 * r1 + d * d - r2 * r2) / (2 * r1 * d), -1, 1)); u2 = Math.acos(clamp((r2 * r2 + d * d - r1 * r1) / (2 * r2 * d), -1, 1)); }
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), spread = Math.acos(clamp((r1 - r2) / d, -1, 1)), v = .5 * clamp((maxD - d) / (maxD * .5), 0, 1);
+  const a1 = ang + u1 + (spread - u1) * v, a2 = ang - u1 - (spread - u1) * v;
+  const a3 = ang + Math.PI - u2 - (Math.PI - u2 - spread) * v, a4 = ang - Math.PI + u2 + (Math.PI - u2 - spread) * v;
+  const P = (x, y, t, r) => [x + Math.cos(t) * r, y + Math.sin(t) * r];
+  const p1 = P(a.x, a.y, a1, r1), p2 = P(a.x, a.y, a2, r1), p3 = P(b.x, b.y, a3, r2), p4 = P(b.x, b.y, a4, r2);
+  const hs = Math.min(v * 2.4, hyp(p1[0] - p3[0], p1[1] - p3[1]) / (r1 + r2)) * Math.min(1, d * 2 / (r1 + r2));
+  const h1 = P(p1[0], p1[1], a1 - Math.PI / 2, r1 * hs), h2 = P(p2[0], p2[1], a2 + Math.PI / 2, r1 * hs);
+  const h3 = P(p3[0], p3[1], a3 + Math.PI / 2, r2 * hs), h4 = P(p4[0], p4[1], a4 - Math.PI / 2, r2 * hs);
+  g.fillStyle = `rgb(${a.rgb})`; g.beginPath(); g.moveTo(p1[0], p1[1]);
+  g.bezierCurveTo(h1[0], h1[1], h3[0], h3[1], p3[0], p3[1]); g.lineTo(p4[0], p4[1]);
+  g.bezierCurveTo(h4[0], h4[1], h2[0], h2[1], p2[0], p2[1]); g.closePath(); g.fill();
+}
+function drawFx() {
+  const g = fg, sx = scrollX, sy = scrollY;
+  g.setTransform(dpr, 0, 0, dpr, -sx * dpr, -sy * dpr); g.clearRect(sx, sy, innerWidth, innerHeight); // draw in page coordinates
+  if (TRAILS) for (const c of curs) if (c.trail.length > 2 && c.drop.x < .5) ribbon(g, c.trail, c.rgb, 3.4 * (1 - c.drop.x * 2));
+  const ds = [];
+  if (LQ) {
+    for (const c of curs) { const r = 7 * c.drop.x * c.fade.x; if (r > .4) ds.push({ x: c.x, y: c.y, r, rgb: c.rgb, q: 0 }); }
+    for (const d of goo) { const r = d.rs ? d.rs.x : d.r; if (r > .3) ds.push({ x: d.x, y: d.y, r, rgb: d.rgb, q: d.q ? d.q.x : 0 }); }
+  }
+  for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length; j++) { const a = ds[i], b = ds[j]; a.r >= b.r ? bridge(g, a, b) : bridge(g, b, a); }
+  for (const d of ds) { g.fillStyle = `rgb(${d.rgb})`; g.beginPath(); g.ellipse(d.x, d.y, d.r * (1 + d.q), d.r * (1 - d.q), 0, 0, 6.2832); g.fill(); }
+  g.fillStyle = 'rgba(255,255,255,.5)'; // wet highlight
+  for (const d of ds) if (d.r > 3) { g.beginPath(); g.ellipse(d.x - d.r * .35, d.y - d.r * .4, d.r * .28, d.r * .18, -.6, 0, 6.2832); g.fill(); }
+  for (const k of rings) { // click ripple: a wobbling ring that thins out as it spreads
+    const a = clamp(1 - (k.r.x - 3) / (k.to - 3), 0, 1); if (a < .02) continue;
+    g.strokeStyle = `rgba(${k.rgb},${(a * .9).toFixed(3)})`; g.lineWidth = .6 + a * 1.8; g.beginPath();
+    for (let i = 0; i <= 32; i++) {
+      const t = i / 32 * 6.2832, rr = k.r.x * (1 + .09 * LQ * a * Math.sin(t * 5 + k.ph + k.r.x * .3));
+      i ? g.lineTo(k.x + Math.cos(t) * rr, k.y + Math.sin(t) * rr) : g.moveTo(k.x + rr, k.y);
+    }
+    g.stroke();
+  }
+  for (const c of curs) if (c.pen) { // glowing pen tip while drawing lines
+    const gr = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, 16);
+    gr.addColorStop(0, `rgba(${c.rgb},.75)`); gr.addColorStop(1, `rgba(${c.rgb},0)`);
+    g.fillStyle = gr; g.fillRect(c.x - 16, c.y - 16, 32, 32);
+  }
 }
 
 // ---------- planning: which element gets which job ----------
@@ -208,119 +693,211 @@ function plan(sec) {
     }
     jobs[best].tasks.push(...jobs.splice(best + 1, 1)[0].tasks);
   }
+  jobs.forEach(j => j.tasks.forEach(t => { t.sec = sec; }));
   sec.jobs = jobs;
 }
 
-// ---------- sections & waves ----------
+// ---------- sections: each builds when it scrolls into view ----------
 const sections = [];
-let ready = false, io, skipBtn;
+let ready = false, wasFast = false, io, skipBtn, layer;
 function makeSections() {
-  const kids = [...document.body.children].filter(e => !SKIP_TAGS.test(e.tagName));
+  const kids = [...document.body.children].filter(e => !SKIP_TAGS.test(e.tagName) && e.dataset.build !== 'none');
   const h = Math.max(0, kids.findIndex(e => e.matches('header, .hero')));
   [kids.slice(0, h + 1), ...kids.slice(h + 1).map(e => [e])].forEach((roots, i) => sections.push({
-    roots, main: roots[roots.length - 1], hero: i === 0, rate: 1, anims: new Set(), started: false, done: false,
+    roots, main: roots[roots.length - 1], hero: i === 0, rate: new Spring(1, SOFT), clock: 0, finale: [], started: false, done: false,
     cap: Math.max(1, Math.round((i ? SECTION_CURSORS : HERO_CURSORS) / (MOBILE ? 3 : 1))),
     T: (i ? SECTION_TIME : HERO_TIME) * K,
   }));
 }
+function schoolFor(sec) { // hero: the blob lands on the headline; later sections: the swarm swims in from the nearest side
+  const vw = innerWidth, vh = innerHeight, rs = sec.jobs.map(j => (j.tasks[0].el || j.tasks[0].a).getBoundingClientRect()), n = rs.length || 1;
+  const cx = clamp(rs.reduce((s, r) => s + r.left + r.width / 2, 0) / n, 80, vw - 80), cy = clamp(rs.reduce((s, r) => s + r.top + r.height / 2, 0) / n, 90, vh - 90);
+  let from = { x: cx < vw / 2 ? -60 : vw + 60, y: cy + rnd(-60, 60) }, home = { x: cx, y: cy };
+  if (sec.hero) { const r = (sec.main.querySelector('h1') || sec.main).getBoundingClientRect(); from = home = { x: r.left + r.width / 2, y: clamp(r.top + r.height / 2, 120, vh - 120) }; }
+  const P = { k: 10, c: 6 };
+  return { x: new Spring(from.x + scrollX, P).to(home.x + scrollX), y: new Spring(from.y + scrollY, P).to(home.y + scrollY), spin: Math.random() < .5 ? -1 : 1 };
+}
+async function arrival(sec) { // a liquid blob drops onto the page; the swarm splits off it
+  const S = sec.school, b = { x: S.x.x, y: scrollY - 40, vy: 0, fall: S.y.x, r0: 26, rs: new Spring(26, BOUNCY), q: new Spring(0, BOUNCY), rgb: rgb(ACCENT) };
+  goo.push(b); sec.blob = b;
+  await until(sec, () => b.fall == null);
+  await wait(sec, 110 * K);
+}
 function startWave(sec) {
-  sec.started = true; sec.t0 = performance.now(); sec.left = sec.jobs.length;
+  sec.started = true; sec.clock = 0; sec.left = sec.jobs.length;
   sec.layer = mk('cb-sec', layer);
-  sec.roots.forEach(r => r.classList.contains('cb-t') || r.classList.add('cb-v'));
-  sec.fail = setTimeout(() => guard(() => finishSection(sec)), FAILSAFE * Math.max(1, SPEED));
+  sec.roots.forEach(r => { r.classList.contains('cb-t') || r.classList.add('cb-v'); r.querySelectorAll(':scope > .wrap').forEach(w => { w.cbBusy = true; }); });
+  sec.fail = later(FAILSAFE * Math.max(1, SPEED), () => guard(() => inView(sec) ? pour(sec) : finishSection(sec)));
+  if (bg && !sec.hero) bg.wave(sec.main, 1); // its background flows in as the swarm arrives
   if (!sec.left) return completeSection(sec);
-  const win = [[0, .2], [.14, .42], [.32, .56]]; // spawn windows per phase, as a share of the section time
+  sec.school = schoolFor(sec);
+  const A = sec.hero && LQ ? 450 * K : 0, win = [[0, .2], [.14, .42], [.32, .56]]; // peel-off windows per phase, as a share of the section time
   [0, 1, 2].forEach(p => {
     const list = sec.jobs.filter(j => j.phase === p);
-    list.forEach((j, i) => run(sec, j, sec.T * (win[p][0] + (win[p][1] - win[p][0]) * (list.length > 1 ? i / (list.length - 1) : 0)) + rnd(0, 80) * K));
+    list.forEach((j, i) => { j.at = A + (sec.T - A) * (win[p][0] + (win[p][1] - win[p][0]) * (list.length > 1 ? i / (list.length - 1) : 0)) + rnd(0, 80) * K; });
   });
+  (A ? arrival(sec) : Promise.resolve()).then(() => sec.jobs.forEach(j => run(sec, j)), () => {});
 }
-function startPoint(t) {
-  if (t.kind === 'drag') return (t.S = side(t.el));
-  return edge((t.el || t.a).getBoundingClientRect());
-}
-async function run(sec, job, delay) {
-  try { await wait(sec, delay); } catch { return jobDone(sec, job); }
+async function run(sec, job) {
   await slot();
-  let c;
+  let c, last;
   try {
     if (sec.done) throw STOP;
-    c = cursor(sec, job.helper ? GUIDE : pick(COLORS), startPoint(job.tasks[0]));
-    const budget = Math.max(sec.T - (performance.now() - sec.t0) - 300 * K, 600 * K) / job.tasks.length;
-    for (const t of job.tasks) { c.fit = clamp(budget / (NOM[t.kind] * K), .45, 1.15); await TASK[t.kind](c, t); }
-    await bye(c);
+    c = cursor(sec, job.helper ? GUIDE : pick(COLORS));
+    await until(sec, () => sec.clock >= job.at); // swim with the school until it is this cursor's turn
+    const budget = Math.max(sec.T - sec.clock - 300 * K, 600 * K) / job.tasks.length;
+    for (const t of job.tasks) { c.fit = clamp(budget / (NOM[t.kind] * K), .45, 1.15); last = t.el || t.b || t.a; await TASK[t.kind](c, t); }
+    job.done = true;
+    if (sec.hero && !job.helper && sec.left <= (MOBILE ? 3 : 5)) { sec.finale.push(c); c.mode = 'school'; c = null; } // the last few stay for the finale
+    else await bye(c, last);
   } catch (e) {
-    if (e !== STOP && (!e || e.name !== 'AbortError')) console.warn('cursor-build:', e);
+    if (e !== STOP) console.warn('cursor-build:', e);
   } finally {
-    if (c) c.el.remove();
+    if (c) kill(c, sec.instant);
     free(); jobDone(sec, job);
   }
 }
-function reveal(t) {
+function reveal(t) { // final state of a job's elements (also when a section ends early)
   if (t.kind === 'guide') return;
-  (t.letters || [t.el]).forEach(e => e.classList.add('cb-v'));
-  if (t.kind === 'line') t.el.classList.add('cb-line');
-  if (t.kind === 'pop' && t.el.matches('.btn')) t.el.classList.add('cb-paint');
+  (t.letters || [t.el]).forEach(e => { e.classList.add('cb-v'); e.style.clipPath = ''; e.cbBusy = false; });
+  if (t.kind === 'line') { t.el.classList.add('cb-line'); t.el.style.removeProperty('--ul'); }
+  if (t.kind === 'pop' && t.el.matches('.btn')) { t.el.classList.add('cb-paint'); t.el.style.removeProperty('--cbw'); }
+  if (t.kind === 'glow' && bg) bg.show(t.el);
+  if (t.ink) { t.ink.forEach(o => o.s.remove()); t.ink = null; }
 }
 function jobDone(sec, job) { job.tasks.forEach(reveal); if (!sec.done && --sec.left <= 0) completeSection(sec); }
 function settle(sec) {
-  sec.done = sec.started = true; clearTimeout(sec.fail);
+  sec.done = sec.started = true; timers.delete(sec.fail); stopWaiters(sec);
+  if (sec.blob) sec.blob.rs.to(0, SNAPPY); // skipped mid-arrival: what is left of the blob shrinks away
   sec.jobs.forEach(j => j.tasks.forEach(reveal));
-  sec.roots.forEach(r => r.classList.add('cb-v'));
+  sec.roots.forEach(r => { r.classList.add('cb-v'); r.querySelectorAll(':scope > .wrap').forEach(w => { w.cbBusy = false; }); });
+  sec.main.cbDone = true;
 }
-function completeSection(sec) { // normal end: helpers' guides fade out
+async function completeSection(sec) { // normal end: hero finale, a sheen across the section, helpers' guides retract
   if (sec.done) return;
-  settle(sec);
-  const L = sec.layer;
-  L.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500 * K, delay: 200 * K, fill: 'forwards' }).finished.then(() => L.remove(), () => L.remove());
-  allDone();
+  settle(sec); allDone();
+  try { if (sec.hero && sec.finale.length) await finale(sec); } catch (e) { console.warn('cursor-build:', e); }
+  sheen(sec);
+  if (sec.layer) sec.layer.querySelectorAll('.cb-gd, .cb-gl').forEach(g => { const m = mo(g); m.s.to(0, SNAPPY); m.o.to(0, SNAPPY); });
+  later(1200, () => sec.layer && sec.layer.remove());
 }
-function finishSection(sec) { // instant end: skip, off-screen, failsafe
+async function finale(sec) { // the last cursors swirl into one blob that pulses once and dissolves into the background
+  const fs = sec.finale.filter(c => curs.has(c)); sec.finale = [];
+  if (!fs.length) return;
+  const h = sec.main.querySelector('h1') || sec.main, r = docRect(h), cx = r.x + r.w / 2, cy = Math.min(r.y + r.h / 2, scrollY + innerHeight * .5);
+  const spin = Math.random() < .5 ? -1 : 1, t0 = performance.now();
+  fs.forEach(c => { c.mode = 'swirl'; c.swirl = spin * Math.max(.4, LQ); c.sp = { k: 34, c: 7 }; c.ax = cx; c.ay = cy; c.drop.to(1, SOFT); });
+  await until(null, () => performance.now() - t0 > 1300 || fs.every(c => hyp(c.x - cx, c.y - cy) < 18));
+  const b = { x: cx, y: cy, rs: new Spring(3, BOUNCY).to(8 + 2.6 * Math.sqrt(fs.length)), q: new Spring(0, BOUNCY), rgb: rgb(ACCENT) };
+  if (LQ) goo.push(b);
+  fs.forEach(c => kill(c));
+  await pause(300); b.rs.v += 120 * LQ; b.q.v += 3 * LQ; // one pulse
+  await pause(450);
+  if (bg) bg.ink(cx - scrollX, cy - scrollY, rgb(ACCENT), b.rs.x * 6);
+  b.rs.to(0, SOFT);
+}
+function sheen(sec) { // a finished section gets one soft sheen across it
+  if (!LQ || !inView(sec)) return;
+  const R = docRect(sec.main), box = mk('cb-sheen', layer, { left: R.x + 'px', top: R.y + 'px', width: R.w + 'px', height: R.h + 'px' }), m = mo(mk('', box));
+  m.x.snap(-R.w * .5).to(R.w * 1.1, { k: 26, c: 10 });
+  until(null, () => m.x.x > R.w * 1.02).then(() => box.remove());
+}
+function finishSection(sec) { // off screen (or failsafe): finish unseen, at once
   if (sec.done) return;
-  settle(sec);
-  sec.roots.forEach(r => r.classList.add('cb-now'));
-  sec.anims.forEach(a => a.cancel()); sec.anims.clear();
-  document.querySelectorAll('.cb-flash, .cb-drag').forEach(e => e.classList.remove('cb-flash', 'cb-drag'));
+  sec.instant = true; settle(sec);
+  for (const c of curs) if (c.sec === sec) kill(c, true);
+  sec.finale = [];
   if (sec.layer) sec.layer.remove();
   allDone();
 }
-function speedUp(sec) { if (sec.rate > 1) return; sec.rate = 3; sec.anims.forEach(a => { a.playbackRate = 3; }); }
+function hurry(sec) { // skip / fast scroll: a short fast-forward, then whatever is left pours in
+  if (sec.done || sec.ff) return;
+  sec.ff = true;
+  if (!sec.started) return pour(sec);
+  sec.rate.to(7, SNAPPY);
+  later(450, () => guard(() => pour(sec)));
+}
+function pour(sec) { // everything not built yet flows into place; the cursors melt away
+  if (sec.done) return;
+  const todo = new Set(), vh = innerHeight;
+  (sec.jobs || []).forEach(j => j.done || j.tasks.forEach(t => t.kind !== 'guide' && (t.letters || [t.el]).forEach(e => todo.add(e))));
+  settle(sec);
+  for (const c of curs) if (c.sec === sec) kill(c);
+  let i = 0;
+  todo.forEach(e => {
+    const r = e.getBoundingClientRect(); if (r.bottom < 0 || r.top > vh) return;
+    const m = mo(e), d = Math.min(250, i++ * 12);
+    m.y.snap(16); m.o.snap(0); if (HEAVY) m.b.snap(5);
+    later(d, () => { m.y.to(0, SOFT); m.o.to(1, SNAPPY); m.b.to(0, SOFT); m.q.v += .6 * LQ; });
+  });
+  if (sec.layer) { [...sec.layer.children].forEach(e => e.matches('.cb-cur') || mo(e).o.to(0, SNAPPY)); later(900, () => sec.layer.remove()); }
+  sheen(sec);
+  allDone();
+}
 function allDone() {
   if (!sections.every(s => s.done)) return;
-  html.classList.add('cb-done');
-  skipBtn.remove(); removeEventListener('keydown', onKey); io.disconnect();
-  setTimeout(() => layer.remove(), 1500);
+  html.classList.add('cb-done'); removeEventListener('keydown', onKey); io.disconnect();
+  if (bg) bg.show();
+  if (skipBtn) { const b = skipBtn, m = mo(b); skipBtn = null; b.disabled = true; m.s.to(.6, SNAPPY); m.o.to(0, SNAPPY); later(450, () => b.remove()); } // disabled: Tab moves on to the page, not into a melting button
 }
+const inView = sec => { const r = sec.main.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
 function check(sec, e) {
   if (sec.done) return;
   const r = e ? e.boundingClientRect : sec.main.getBoundingClientRect(), vh = innerHeight;
-  if (r.bottom <= 0 || (sec.started && r.top >= vh)) return finishSection(sec); // off screen: finish instantly
+  if (r.bottom <= 0 || (sec.started && r.top >= vh)) return finishSection(sec); // off screen: finish unseen
   if (!ready) return;
   const seen = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0)) / Math.max(1, Math.min(r.height, vh));
-  if (!sec.started) { if (seen >= .25 || (sec.hero && seen > 0)) startWave(sec); }
-  else if (r.top < -.35 * Math.min(r.height, vh)) speedUp(sec); // scrolled past it: hurry up
+  if (!sec.started) { if ((seen >= .25 || (sec.hero && seen > 0)) && !wasFast) startWave(sec); } // fast scroll: wait until it slows down
+  else if (r.top < -.35 * Math.min(r.height, vh)) sec.rate.to(Math.max(sec.rate.t, 3)); // scrolled past it: hurry up, smoothly
 }
-function skipAll() { ready = true; sections.forEach(finishSection); }
-function onKey(e) { if (e.key === 'Escape' || e.key === 'Tab') skipAll(); } // keyboard users get the whole page at once
+function skipAll(instant) { ready = true; sections.forEach(s => s.done || (inView(s) ? (instant ? pour(s) : hurry(s)) : finishSection(s))); }
+function onKey(e) { if (e.key === 'Escape') guard(() => skipAll(false)); else if (e.key === 'Tab') guard(() => skipAll(true)); } // keyboard: everything focusable at once
 function guard(fn) { try { fn(); } catch (e) { console.error('cursor-build:', e); bail(); } }
-function bail() { html.classList.add('cb-done'); document.querySelectorAll('.cb-layer, #cb-skip').forEach(e => e.remove()); }
+function bail() {
+  html.classList.add('cb-done'); loop.delete(swarmFrame); curs.clear();
+  document.querySelectorAll('.cb-layer, #cb-skip, .cb-fx').forEach(e => e.remove());
+  $$('.cb-t').forEach(e => { e.style.clipPath = ''; e.cbBusy = false; }); // nothing stays half-revealed
+}
 
 function boot() {
+  clearTimeout(window.cbFail); // setup worked: the swarm takes over from the head failsafe
   if (getComputedStyle(document.body).visibility !== 'hidden') return bail(); // stylesheet missing: show the page
-  html.style.setProperty('--cbt', 450 * K + 'ms');
   makeSections(); sections.forEach(plan);
   layer = mk('cb-layer', document.body); layer.setAttribute('aria-hidden', 'true');
+  fx = document.createElement('canvas'); fx.className = 'cb-fx'; fx.setAttribute('aria-hidden', 'true'); document.body.append(fx);
+  fg = fx.getContext('2d'); fxSize(); addEventListener('resize', fxSize);
   skipBtn = document.createElement('button');
   skipBtn.type = 'button'; skipBtn.id = 'cb-skip'; skipBtn.innerHTML = 'Skip intro <kbd>Esc</kbd>';
-  skipBtn.onclick = () => guard(skipAll);
+  skipBtn.onclick = () => guard(() => skipAll(false));
   document.body.prepend(skipBtn); // first in reading order, so screen readers meet it before the hidden content
+  const sm = mo(skipBtn); sm.y.from(40).to(0, BOUNCY); sm.s.from(.7).to(1, BOUNCY);
   addEventListener('keydown', onKey);
   io = new IntersectionObserver(es => es.forEach(e => guard(() => check(e.target.cbSec, e))), { threshold: Array.from({ length: 21 }, (_, i) => i / 20) });
   sections.forEach(s => { s.main.cbSec = s; io.observe(s.main); });
-  setTimeout(() => guard(() => { ready = true; sections.forEach(s => check(s)); }), START_DELAY);
+  every(swarmFrame).vital = true;
+  later(START_DELAY, () => guard(() => { ready = true; sections.forEach(s => check(s)); }));
 }
 
-// ---------- the jobs ----------
+// ---------- cursor icons: [svg, hotspot x, hotspot y] in a 24px box ----------
+const OUT = (d, w = 1.5) => `<path d="${d}" fill="none" stroke="#0b1220" stroke-width="${w + 2}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="${w}" stroke-linecap="round"/>`;
+const FILL = d => `<path d="${d}" fill="#fff" stroke="#0b1220" stroke-width="1.3" stroke-linejoin="round"/>`;
+const ICONS = {
+  arrow: [FILL('M5.5 3.2v15.6c0 .5.6.7.9.4l3.5-3.4 2.4 5.5c.2.4.6.5 1 .4l1.7-.8c.4-.2.5-.6.4-1l-2.4-5.4h4.8c.5 0 .7-.6.4-.9L6.4 2.8c-.3-.3-.9-.1-.9.4z'), 5.6, 3.4],
+  ibeam: [OUT('M9 3.5c1.6 0 3 .6 3 2v13c0 1.4-1.4 2-3 2M15 3.5c-1.6 0-3 .6-3 2v13c0 1.4 1.4 2 3 2'), 12, 12],
+  hand: [FILL('M9 14.5V4.6a1.6 1.6 0 0 1 3.2 0v5.2a1.6 1.6 0 0 1 3.2 0v.8a1.6 1.6 0 0 1 3.2 0v1.4a1.5 1.5 0 0 1 3 0V15c0 3.6-2.7 6.5-6.3 6.5h-1.4c-2.1 0-3.5-.9-4.7-2.4l-3.6-4.1a1.6 1.6 0 0 1 2.4-2.1z') +
+    '<path d="M12.2 10v2.6M15.4 10.8v2M18.6 12.2v1.4" stroke="#0b1220" stroke-width="1" stroke-linecap="round"/>', 10.6, 3.2],
+  grab: [FILL('M7.6 13V8a1.5 1.5 0 0 1 3 0v3.2V5.6a1.5 1.5 0 0 1 3 0v5.6V6.2a1.5 1.5 0 0 1 3 0v5.2V8.4a1.5 1.5 0 0 1 3 0V15c0 3.6-2.6 6.4-6.2 6.4h-1.3c-2 0-3.4-.8-4.6-2.3l-3.4-4a1.5 1.5 0 0 1 2.3-1.9z'), 13, 12],
+  grabbing: [FILL('M7.6 13.4v-1.6a1.5 1.5 0 0 1 3 0v.6-1.8a1.5 1.5 0 0 1 3 0v1.6-1.2a1.5 1.5 0 0 1 3 0v1.4-.6a1.5 1.5 0 0 1 3 0V15c0 3.6-2.6 6.4-6.2 6.4h-1.3c-2 0-3.4-.8-4.6-2.3l-2.4-2.9a1.5 1.5 0 0 1 2.1-2z'), 13, 14],
+  cross: [OUT('M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21', 1.6) + '<circle cx="12" cy="12" r="1.6" fill="#fff" stroke="#0b1220" stroke-width="1"/>', 12, 12],
+};
+function look(c, icon, label) {
+  if (c.icon !== icon) {
+    const [svg, hx, hy] = ICONS[c.icon = icon];
+    c.ico.innerHTML = `<svg viewBox="0 0 24 24">${svg}</svg>`;
+    Object.assign(c.ico.style, { left: -hx + 'px', top: -hy + 'px', transformOrigin: `${hx}px ${hy}px` });
+  }
+  if (label != null) c.tag.textContent = label;
+}
 const cls = el => [...el.classList].find(k => !k.startsWith('cb-'));
 function codeName(el) { // label on the cursor, written like code
   const tn = el.tagName.toLowerCase(), p = el.parentElement;
@@ -340,227 +917,224 @@ function lineBoxes(el) { // text line boxes (viewport coords), one per line
   });
   return out;
 }
-const still = el => getComputedStyle(el).animationName !== 'none'; // has its own transform animation: don't touch transform
+function side(el) { // off-screen point at the side, where a dragged item is picked up
+  const r = el.getBoundingClientRect(), left = r.left + r.width / 2 < innerWidth / 2;
+  return { x: (left ? -r.width / 2 - 40 : innerWidth + r.width / 2 + 40) + scrollX, y: r.top + r.height / 2 + rnd(-70, 70) + scrollY };
+}
 
+// ---------- the jobs ----------
 const TASK = {
-  // headings: I-beam clicks, text types in letter by letter behind a caret
+  // headings: I-beam clicks, letters pour from the caret on springs
   async type(c, t) {
     const { sec } = c, el = t.el;
     look(c, 'ibeam', `<${el.tagName.toLowerCase()}>`);
-    let L, rights;
-    if (t.letters) {
+    let L, items;
+    if (t.letters) { // the hero headline is already split into letters
       const rs = t.letters.map(l => l.getBoundingClientRect());
       L = { l: rs[0].left, r: rs[rs.length - 1].right, t: Math.min(...rs.map(r => r.top)), b: Math.max(...rs.map(r => r.bottom)) };
-      rights = rs.map(r => r.right);
+      items = t.letters.map((s, i) => ({ s, x: rs[i].left + scrollX, h: rs[i].height }));
     } else {
       const lines = lineBoxes(el);
       if (lines.length !== 1) return TASK.lines(c, t);
-      L = lines[0];
+      L = lines[0]; items = t.ink = inkify(el, sec);
     }
-    const sx = scrollX, sy = scrollY, y = (L.t + L.b) / 2 + sy;
-    await goTo(c, { x: L.l + sx, y });
+    const sx = scrollX, sy = scrollY, y = (L.t + L.b) / 2 + sy, x0 = L.l + sx, x1 = L.r + sx;
+    await goTo(c, { x: x0, y });
     await click(c);
-    const n = t.letters ? t.letters.length : Math.max(1, el.textContent.trim().length), dur = c.d(clamp(n * 55, 260, 950));
-    const caret = mk('cb-caret', sec.layer, { left: L.l + sx + 'px', top: L.t + sy + 'px', height: L.b - L.t + 'px' });
+    const caret = mk('cb-caret', sec.layer, { left: x0 + 'px', top: L.t + sy + 'px', height: L.b - L.t + 'px' });
     caret.style.setProperty('--c', c.color);
-    if (t.letters) {
-      t.letters.forEach((l, i) => {
-        l.classList.add('cb-v');
-        play(sec, l, [{ opacity: 0, transform: 'translateY(.3em) scale(.5)' }, { opacity: 1, transform: 'none' }], c.d(180), { delay: dur * i / n, fill: 'backwards', easing: 'cubic-bezier(.2,.9,.3,1.35)' });
-      });
-      const kf = rights.map((r, i) => ({ transform: `translateX(${r - L.l}px)`, offset: i / n, easing: 'steps(1, end)' }));
-      play(sec, caret, [...kf, { transform: `translateX(${rights[n - 1] - L.l}px)`, offset: 1 }], dur);
-    } else {
-      el.classList.add('cb-v');
-      const R = el.getBoundingClientRect(), cut = x => `inset(-40% ${R.right - x}px -40% -12px)`;
-      play(sec, el, [{ clipPath: cut(L.l) }, { clipPath: cut(L.r) }], dur, { easing: `steps(${n}, end)`, fill: 'backwards' });
-      play(sec, caret, [{ transform: 'none' }, { transform: `translateX(${L.r - L.l}px)` }], dur, { easing: `steps(${n}, end)` });
-    }
-    await glide(c, [{ x: L.l + sx, y }, { x: L.r + sx + 4, y }], dur);
-    caret.classList.add('blink');
-    await wait(sec, c.d(380));
-    caret.remove();
-  },
-
-  // paragraphs: line by line, each line swept left to right
-  async lines(c, t) {
-    const { sec } = c, el = t.el, L = lineBoxes(el);
-    look(c, 'ibeam', `<${el.tagName.toLowerCase()}>`);
-    if (!L.length) return;
-    const R = el.getBoundingClientRect(), sx = scrollX, sy = scrollY, W = R.width;
-    await goTo(c, { x: L[0].l + sx, y: (L[0].t + L[0].b) / 2 + sy });
-    await click(c);
-    const total = L.reduce((s, l) => s + l.r - l.l, 0) || 1, dur = c.d(clamp(L.length * 260, 320, 1300)), clip = [], path = [];
-    let acc = 0;
-    L.forEach(l => {
-      const T = l.t - R.top - 2, B = l.b - R.top + 2, y = (l.t + l.b) / 2 + sy, o0 = acc / total, o1 = (acc += l.r - l.l) / total;
-      const poly = x => `polygon(-20px -60px, ${W + 20}px -60px, ${W + 20}px ${T}px, ${x}px ${T}px, ${x}px ${B}px, -20px ${B}px)`;
-      clip.push({ clipPath: poly(l.l - R.left), offset: o0 }, { clipPath: poly(l.r - R.left), offset: o1 });
-      path.push({ x: l.l + sx, y, o: o0 }, { x: l.r + sx, y, o: o1 });
+    let next = 0; c.sp = FOLLOW;
+    await drive(c, clamp(items.length * 55, 260, 950), u => {
+      const x = x0 + (x1 - x0) * u; c.ax = x + 2; c.ay = y;
+      caret.style.transform = `translateX(${(x - x0).toFixed(1)}px)`;
+      while (next < items.length && items[next].x <= x) pour1(items[next++], true);
     });
-    el.classList.add('cb-v');
-    play(sec, el, clip, dur, { fill: 'backwards' });
-    await glide(c, path, dur);
+    while (next < items.length) pour1(items[next++], true);
+    caret.classList.add('blink');
+    await wait(sec, c.d(300));
+    caret.remove();
+    await inked(c, t);
   },
 
-  // cards + images: drag a selection box corner to corner, the element grows inside it
+  // paragraphs: line by line, the ink flows in behind the I-beam
+  async lines(c, t) {
+    const { sec } = c, el = t.el;
+    look(c, 'ibeam', `<${el.tagName.toLowerCase()}>`);
+    const ink = t.ink = inkify(el, sec), rows = [];
+    if (!ink.length) return;
+    ink.forEach(o => { // group letters into lines
+      const r = rows[rows.length - 1];
+      if (r && Math.abs(r.y - o.y) < o.h * .5) r.r = Math.max(r.r, o.x + o.w);
+      else rows.push({ y: o.y, h: o.h, l: o.x, r: o.x + o.w });
+      o.row = rows.length - 1;
+    });
+    const total = rows.reduce((s, r) => s + r.r - r.l, 0) || 1, big = parseFloat(ink[0].cs.fontSize) >= 20;
+    await goTo(c, { x: rows[0].l, y: rows[0].y + rows[0].h / 2 });
+    await click(c);
+    let next = 0; c.sp = FOLLOW;
+    await drive(c, clamp(rows.length * 260, 320, 1300), u => {
+      let d = clamp(u, 0, 1) * total, k = 0;
+      while (k < rows.length - 1 && d > rows[k].r - rows[k].l) { d -= rows[k].r - rows[k].l; k++; }
+      const R = rows[k], x = R.l + Math.min(d, R.r - R.l);
+      c.ax = x; c.ay = R.y + R.h / 2;
+      while (next < ink.length && (ink[next].row < k || (ink[next].row === k && ink[next].x <= x))) pour1(ink[next++], big);
+    });
+    while (next < ink.length) pour1(ink[next++], big);
+    await inked(c, t);
+  },
+
+  // cards + images: drag a selection box corner to corner; it fills behind a liquid edge
   async box(c, t) {
     const { sec } = c, el = t.el, R = docRect(el), w = R.w, h = R.h;
     look(c, 'cross', codeName(el));
     await goTo(c, { x: R.x, y: R.y });
     await wait(sec, c.d(rnd(60, 140))); await press(c);
-    const dur = c.d(720), E = 'cubic-bezier(.65,0,.25,1)';
     const sel = mk('cb-sel', sec.layer, { left: R.x + 'px', top: R.y + 'px', width: w + 'px', height: h + 'px' });
     sel.style.setProperty('--c', c.color);
-    const part = (k, from, to) => { const e = mk(k, sel); play(sec, e, [{ transform: from }, { transform: to }], dur, { easing: E }); return e; };
-    part('f', 'scale(0)', 'scale(1)');
-    part('x', 'scaleX(0)', 'scaleX(1)');
-    part('y', 'scaleY(0)', 'scaleY(1)');
-    part('x', 'translate(0,0) scaleX(0)', `translate(0,${h}px) scaleX(1)`);
-    part('y', 'translate(0,0) scaleY(0)', `translate(${w}px,0) scaleY(1)`);
-    part('k', 'translate(0,0)', 'translate(0,0)');
-    part('k', 'translate(0,0)', `translate(${w}px,0)`);
-    part('k', 'translate(0,0)', `translate(0,${h}px)`);
-    part('k', 'translate(0,0)', `translate(${w}px,${h}px)`);
-    const lbl = part('l', 'translate(0,0)', `translate(${w}px,${h}px)`), la = lbl.getAnimations()[0];
-    el.classList.add('cb-v');
-    const rad = getComputedStyle(el).borderTopLeftRadius;
-    play(sec, el, [{ clipPath: `inset(0 100% 100% 0 round ${rad})` }, { clipPath: `inset(0 0 0 0 round ${rad})` }], dur, { easing: E, fill: 'backwards' });
-    const tick = () => { // live size label (reads animation time only, no layout)
-      if (!lbl.isConnected) return;
-      const p = la.effect.getComputedTiming().progress ?? 1;
-      lbl.textContent = `${Math.round(w * p)} × ${Math.round(h * p)}`;
-      if (la.playState === 'running') requestAnimationFrame(tick);
-    };
-    tick();
-    await glide(c, [{ x: R.x, y: R.y }, { x: R.r, y: R.b }], dur, E);
+    const [f, x1, x2, y1, y2, , k2, k3, k4] = ['f', 'x', 'x', 'y', 'y', 'k', 'k', 'k', 'k'].map(k => mk(k, sel)), lbl = mk('l', sel);
+    el.classList.add('cb-v'); el.cbBusy = true;
+    if (el.matches('img, video, picture, canvas, iframe')) { const m = mo(el); m.s.from(1.08).to(1, SETTLE); if (HEAVY) m.b.from(10).to(0, SETTLE); } // zoomed + blurred → sharp
+    c.sp = FOLLOW;
+    await drive(c, 720, u => {
+      c.ax = R.x + w * u; c.ay = R.y + h * u;
+      const ex = clamp(c.x - R.x, 0, w * 1.06), ey = clamp(c.y - R.y, 0, h * 1.06); // the box follows the real (springy) cursor
+      x1.style.width = x2.style.width = ex + 'px'; y1.style.height = y2.style.height = ey + 'px';
+      x2.style.transform = `translateY(${ey}px)`; y2.style.transform = `translateX(${ex}px)`;
+      k2.style.transform = `translateX(${ex}px)`; k3.style.transform = `translateY(${ey}px)`; k4.style.transform = lbl.style.transform = `translate(${ex}px,${ey}px)`;
+      lbl.textContent = `${Math.round(ex)} × ${Math.round(ey)}`;
+      el.style.clipPath = f.style.clipPath = blob(0, 0, hyp(ex, ey) * 1.08 + 4, sec.clock * .008, .07 * LQ * (1 - clamp(u, 0, 1) * .7));
+    });
+    el.style.clipPath = ''; el.cbBusy = false;
     await release(c);
-    play(sec, sel, [{ opacity: 1 }, { opacity: 0 }], c.d(320), { delay: c.d(200) }).finished.then(() => sel.remove(), () => {});
+    land(el);
+    mo(sel).o.to(0, SOFT); later(600, () => sel.remove());
   },
 
-  // logos + icons: trace the outline, then the fill fades in
+  // logos + icons: a glowing pen traces the outline, then the logo morphs out of a blob
   async trace(c, t) {
     const { sec } = c, el = t.el, R = docRect(el), cx = R.x + R.w / 2, cy = R.y + R.h / 2, rx = R.w / 2 + 3, ry = R.h / 2 + 3;
     look(c, 'cross', codeName(el));
     await goTo(c, { x: cx, y: cy - ry });
     await wait(sec, c.d(rnd(60, 120))); await press(c);
     const ring = mk('cb-ring', sec.layer, { left: cx - rx + 'px', top: cy - ry + 'px', width: rx * 2 + 'px', height: ry * 2 + 'px',
-      borderRadius: Math.abs(R.w - R.h) < 4 ? '50%' : getComputedStyle(el).borderRadius });
+      borderRadius: Math.abs(R.w - R.h) < 4 ? '50%' : getComputedStyle(el).borderRadius, clipPath: pie(0) });
     ring.style.setProperty('--c', c.color);
-    const N = 24, dur = c.d(820), clip = [], path = [];
-    for (let k = 0; k <= N; k++) { // pie-shaped clip that sweeps round with the cursor
-      const th = 2 * Math.PI * k / N, pts = ['50% 50%'];
-      for (let j = 0; j <= 24; j++) { const a = -Math.PI / 2 + th * j / 24; pts.push(`${50 + 75 * Math.cos(a)}% ${50 + 75 * Math.sin(a)}%`); }
-      clip.push({ clipPath: `polygon(${pts})` });
-      path.push({ x: cx + rx * Math.cos(-Math.PI / 2 + th), y: cy + ry * Math.sin(-Math.PI / 2 + th) });
-    }
-    play(sec, ring, clip, dur);
-    await glide(c, path, dur);
+    c.sp = FOLLOW; c.pen = true;
+    await drive(c, 820, u => {
+      const th = 6.2832 * clamp(u, 0, 1.04);
+      c.ax = cx + rx * Math.cos(th - Math.PI / 2); c.ay = cy + ry * Math.sin(th - Math.PI / 2);
+      ring.style.clipPath = pie(th);
+    }, .7);
+    c.pen = false; ring.style.clipPath = '';
     await release(c);
     el.classList.add('cb-v');
-    play(sec, el, still(el) ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'scale(.82)' }, { opacity: 1, transform: 'none' }],
-      c.d(480), { fill: 'backwards', easing: 'cubic-bezier(.3,1.5,.5,1)' });
-    play(sec, ring, [{ opacity: 1 }, { opacity: 0, transform: 'scale(1.12)' }], c.d(520), { delay: c.d(260) }).finished.then(() => ring.remove(), () => {});
-    await wait(sec, c.d(200));
+    const m = mo(el); m.s.from(.8).to(1, BOUNCY); m.q.v += 1.5 * LQ;
+    await drive(c, 420, u => { el.style.clipPath = blob(R.w / 2, R.h / 2, Math.max(R.w, R.h) * .75 * Math.max(0, u), sec.clock * .01, .08 * LQ); }, .45);
+    el.style.clipPath = '';
+    const rm = mo(ring); rm.s.to(1.12, SOFT); rm.o.to(0, SOFT); later(600, () => ring.remove());
   },
 
-  // buttons + links: click, ripple, spring in, then the colour gets painted in
+  // buttons + links: click, jelly pop, then the colour pours across behind a liquid front
   async pop(c, t) {
     const { sec } = c, el = t.el, R = docRect(el);
     look(c, 'hand', codeName(el));
     await goTo(c, { x: R.x + R.w * rnd(.3, .7), y: R.y + R.h * rnd(.35, .7) });
     await click(c);
-    el.classList.add('cb-v');
-    await play(sec, el, still(el) ? [{ opacity: 0 }, { opacity: 1 }] :
-      [{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.12)', offset: .55 }, { transform: 'scale(.95)', offset: .8 }, { opacity: 1, transform: 'none' }],
-      c.d(520), { fill: 'backwards', easing: 'cubic-bezier(.25,.8,.35,1)' }).finished;
+    el.classList.add('cb-v'); el.cbBusy = true;
+    const m = mo(el); m.s.from(.3).to(1, BOUNCY); m.o.from(0).to(1, SNAPPY); m.q.v += 2 * LQ;
+    await until(sec, () => m.s.x > .92);
     if (el.matches('.btn')) {
       const y = R.y + R.h / 2;
-      await glide(c, curvePts(c, { x: R.x + 6, y }, .1), c.d(220));
+      await goTo(c, { x: R.x + 8, y });
       await press(c);
-      el.classList.add('cb-paint');
-      await glide(c, [{ x: R.x + 6, y }, { x: R.r - 6, y }], 450 * K, 'cubic-bezier(.6,0,.2,1)');
+      c.sp = FOLLOW;
+      await drive(c, 450, u => { c.ax = R.x + 8 + (R.w - 16) * u; c.ay = y; el.style.setProperty('--cbw', front(c.x - R.x, R.w, R.h, sec.clock * .012)); });
+      el.classList.add('cb-paint'); el.style.removeProperty('--cbw');
       await release(c);
-    } else if (el.matches('nav a')) {
-      el.classList.add('cb-flash'); await wait(sec, c.d(380)); el.classList.remove('cb-flash');
-    }
+      mo(el).q.v += 1.6 * LQ;
+    } else if (el.matches('nav a')) { el.classList.add('cb-flash'); await wait(sec, c.d(380)); el.classList.remove('cb-flash'); }
+    el.cbBusy = false;
   },
 
-  // list items: grab from the side, carry in, drop into the slot with a bounce
+  // list items: grab from the side, carry in on a spring (it lags and tilts), drop into the slot
   async drag(c, t) {
     const { sec } = c, el = t.el, r = el.getBoundingClientRect(), G = { x: r.left + r.width / 2 + scrollX, y: r.top + r.height / 2 + scrollY };
-    const S = t.S || side(el);
     look(c, 'grab', codeName(el));
-    if (Math.hypot(c.x - S.x, c.y - S.y) > 80) await goTo(c, S, .1); // fetch the next item
+    await goTo(c, side(el));
     look(c, 'grabbing'); await press(c);
-    const pts = curvePts(c, G, .16), dur = c.d(clamp(480 + Math.abs(G.x - S.x) * .35, 650, 1150)), tilt = S.left ? -7 : 7;
-    el.classList.add('cb-v', 'cb-drag');
-    play(sec, el, pts.map((p, i) => ({ transform: `translate(${p.x - G.x}px,${p.y - G.y}px) rotate(${tilt * (1 - i / (pts.length - 1))}deg)` })), dur, { fill: 'backwards' });
-    await glide(c, pts, dur);
-    el.classList.remove('cb-drag');
+    el.classList.add('cb-v', 'cb-drag'); el.cbBusy = true;
+    const m = mo(el); m.x.snap(c.x - G.x); m.y.snap(c.y - G.y);
+    c.carry = { m, G };
+    await goTo(c, G);
+    c.carry = null; el.classList.remove('cb-drag');
     look(c, 'grab'); await release(c);
-    play(sec, el, [{ transform: 'none' }, { transform: 'translateY(-4px) scale(1.05)', offset: .35 }, { transform: 'translateY(1px) scale(.99)', offset: .7 }, { transform: 'none' }], c.d(340), { fill: 'none' });
+    m.x.to(0, BOUNCY); m.y.to(0, BOUNCY); m.r.to(0, BOUNCY); el.cbBusy = false;
+    land(el);
     await wait(sec, c.d(140));
   },
 
-  // background glows: brush across, the glow fades in
+  // background glows: the brush pours ink into the living background, which spreads and drifts home
   async glow(c, t) {
-    const { sec } = c, el = t.el, r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, sx = scrollX, sy = scrollY;
+    const el = t.el, r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, sx = scrollX, sy = scrollY;
     look(c, 'arrow', codeName(el));
     const x0 = clamp(r.left + r.width * .2, 30, vw - 30) + sx, x1 = clamp(r.right - r.width * .2, 30, vw - 30) + sx;
     const y0 = clamp(r.top + r.height * .3, 40, vh - 40) + sy, y1 = clamp(r.bottom - r.height * .3, 40, vh - 40) + sy;
     await goTo(c, { x: x0, y: y0 });
     await press(c);
-    const dur = c.d(820), pts = [];
-    for (let i = 0; i <= 24; i++) { const u = i / 24; pts.push({ x: x0 + (x1 - x0) * u, y: y0 + (y1 - y0) * u + Math.sin(u * Math.PI * 3) * 28 }); }
-    const o = +getComputedStyle(el).opacity;
     el.classList.add('cb-v');
-    play(sec, el, [{ opacity: 0 }, { opacity: o }], dur, { fill: 'backwards', easing: 'ease-in-out' });
-    await glide(c, pts, dur, 'ease-in-out');
+    const b = bg && bg.blob(el);
+    if (b) { b.amt.to(1); b.grow.to(1); b.grab = c; }
+    c.sp = FOLLOW;
+    try { await drive(c, 820, u => { c.ax = x0 + (x1 - x0) * u; c.ay = y0 + (y1 - y0) * u + Math.sin(u * Math.PI * 3) * 28; }); }
+    finally { if (b) b.grab = null; }
     await release(c);
   },
 
-  // glow ring behind the logo: circle round it, the halo opens up
+  // glow ring behind the logo: circle round it; the halo grows out of a gooey blob
   async halo(c, t) {
     const { sec } = c, el = t.el, R = docRect(el), cx = R.x + R.w / 2, cy = R.y + R.h / 2, rr = R.w / 2 + 34;
     look(c, 'arrow', codeName(el));
     await goTo(c, { x: cx + rr, y: cy });
     await press(c);
-    const dur = c.d(760), pts = [];
-    for (let i = 0; i <= 24; i++) { const a = 2 * Math.PI * i / 24; pts.push({ x: cx + rr * Math.cos(a), y: cy + rr * Math.sin(a) }); }
-    el.classList.add('cb-v');
-    play(sec, el, [{ clipPath: 'circle(0px at 50% 50%)' }, { clipPath: `circle(${R.w}px at 50% 50%)` }], dur, { fill: 'backwards', easing: 'cubic-bezier(.4,0,.2,1)' });
-    await glide(c, pts, dur);
+    el.classList.add('cb-v'); c.sp = FOLLOW; c.pen = true;
+    await drive(c, 760, u => {
+      const a = 6.2832 * u, k = clamp(u, 0, 1.1);
+      c.ax = cx + rr * Math.cos(a); c.ay = cy + rr * Math.sin(a);
+      el.style.clipPath = blob(R.w / 2, R.h / 2, R.w * (.12 + .95 * k), sec.clock * .01, .14 * LQ * (1 - Math.min(1, k) * .7));
+    }, .6);
+    el.style.clipPath = ''; c.pen = false;
     await release(c);
   },
 
-  // section backgrounds / borders: sweep across, paint follows with a slanted edge
+  // section backgrounds / borders: ink dropped where the cursor pressed spreads out like ink in water
   async paint(c, t) {
-    const { sec } = c, el = t.el, R = docRect(el), h = Math.min(R.h, innerHeight), yA = R.y + h * .3, yB = R.y + h * .7;
+    const { sec } = c, el = t.el, R = docRect(el), h = Math.min(R.h, innerHeight), yA = R.y + h * .3, yB = R.y + h * .7, diag = hyp(R.w, R.h);
     look(c, 'arrow', codeName(el));
     await goTo(c, { x: R.x + 12, y: yA });
     await press(c);
-    const dur = c.d(R.h > 200 ? 950 : 700), E = 'cubic-bezier(.55,0,.25,1)', pts = [];
-    for (let i = 0; i <= 24; i++) { const u = i / 24; pts.push({ x: R.x + 12 + (R.w - 24) * u, y: yA + (yB - yA) * u + Math.sin(u * Math.PI * 2) * Math.min(40, h * .15) }); }
-    el.classList.add('cb-v');
-    play(sec, el, [{ clipPath: 'polygon(0% 0%, 0% 0%, -30% 100%, 0% 100%)' }, { clipPath: 'polygon(0% 0%, 130% 0%, 100% 100%, 0% 100%)' }], dur, { fill: 'backwards', easing: E });
-    await glide(c, pts, dur, E);
+    el.classList.add('cb-v'); c.sp = FOLLOW;
+    await drive(c, R.h > 200 ? 950 : 700, u => {
+      c.ax = R.x + 12 + (R.w - 24) * u; c.ay = yA + (yB - yA) * u + Math.sin(u * Math.PI * 2) * Math.min(40, h * .15);
+      el.style.clipPath = blob(12, yA - R.y, 30 + (diag + 40) * clamp(u, 0, 1.05), sec.clock * .006, .1 * LQ * (1 - clamp(u, 0, 1) * .5));
+    });
+    el.style.clipPath = '';
     await release(c);
   },
 
-  // dividers (h2 underline): drag along it, the line draws end to end
+  // dividers (h2 underline): a glowing pen draws it; it overshoots a hair and springs back
   async line(c, t) {
     const { sec } = c, el = t.el, R = docRect(el), a = getComputedStyle(el, '::after');
     const w = parseFloat(a.width) || 50, y = R.b - (parseFloat(a.height) || 3) / 2;
     look(c, 'cross', `${el.tagName.toLowerCase()}::after`);
     await goTo(c, { x: R.x, y });
     await wait(sec, c.d(rnd(50, 120))); await press(c);
-    el.classList.add('cb-line');
-    await glide(c, [{ x: R.x, y }, { x: R.x + w, y }], 450 * K, 'cubic-bezier(.6,0,.2,1)');
+    c.sp = FOLLOW; c.pen = true;
+    await drive(c, 450, u => { c.ax = R.x + w * u; c.ay = y; el.style.setProperty('--ul', Math.max(0, (c.x - R.x) / w).toFixed(3)); }, .5);
+    c.pen = false; el.classList.add('cb-line'); el.style.removeProperty('--ul');
     await release(c);
   },
 
-  // helpers: guide lines + spacing marks, faded out when the section is done
+  // helpers: guide lines + spacing marks; they retract when the section is done
   async guide(c, t) {
     const { sec } = c;
     let a, b, kind;
@@ -578,19 +1152,24 @@ const TASK = {
     look(c, 'cross', kind === 'm' ? `gap: ${Math.round(b.y - a.y)}px` : '.guide');
     await goTo(c, a);
     await press(c);
-    const len = Math.hypot(b.x - a.x, b.y - a.y), dur = c.d(clamp(300 + len * .5, 420, 800)), E = 'cubic-bezier(.6,0,.3,1)', v = kind !== 'h';
+    const len = hyp(b.x - a.x, b.y - a.y), v = kind !== 'h';
     const g = mk('cb-gd ' + kind, sec.layer, { left: a.x + 'px', top: a.y + 'px', [v ? 'height' : 'width']: len + 'px' });
-    play(sec, g, [{ transform: v ? 'scaleY(0)' : 'scaleX(0)' }, { transform: 'none' }], dur, { easing: E });
-    await glide(c, [a, b], dur, E);
+    c.sp = FOLLOW; c.pen = true;
+    await drive(c, clamp(300 + len * .5, 420, 800), u => {
+      c.ax = a.x + (b.x - a.x) * u; c.ay = a.y + (b.y - a.y) * u;
+      g.style.transform = `${v ? 'scaleY' : 'scaleX'}(${Math.max(0, u).toFixed(3)})`;
+    }, .55);
+    c.pen = false; g.style.transform = '';
     await release(c);
     if (kind === 'm') {
       [a, b].forEach(p => mk('cb-gd t', sec.layer, { left: p.x + 'px', top: p.y + 'px' }));
       const lbl = mk('cb-gl', sec.layer, { left: a.x + 6 + 'px', top: (a.y + b.y) / 2 - 8 + 'px' });
       lbl.textContent = Math.round(b.y - a.y) + 'px';
-      play(sec, lbl, [{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], c.d(220));
+      const m = mo(lbl); m.x.from(-8).to(0, BOUNCY); m.s.from(.6).to(1, BOUNCY);
     }
   },
 };
 
-guard(boot);
+html.classList.add('lq'); // set last: if setup threw above, the page keeps its own motion and the head failsafe shows it
+if (BUILD) guard(boot);
 })();
