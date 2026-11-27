@@ -134,12 +134,12 @@ h2.in::after{transform:scaleX(1)}
 <div class="liquid" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div id="bar"></div><div id="glow"></div><div id="dot"></div>
 <nav><div class="wrap">
-  <img src="img/logo.png" alt="GlitchX Studio logo"><b>GlitchX Studio</b>
+  <img src="img/logo.png" alt="GlitchX Studio logo" decoding="async"><b>GlitchX Studio</b>
   <div class="links"><a href="#services" data-t="navServices">Services</a><a href="#work" data-t="navWork">Work</a><a href="#contact" data-t="navContact">Contact</a></div>
 </div></nav>
 
 <header class="hero"><div class="wrap">
-  <span class="blobwrap"><img src="img/logo.png" alt=""></span>
+  <span class="blobwrap"><img src="img/logo.png" alt="" decoding="async"></span>
   <h1>GlitchX <span>Studio</span></h1>
   <p data-t="tagline">Full-stack web developer in Lahore, Pakistan. Fast, mobile-friendly websites — from design to backend, login and payments.</p>
   <a class="btn" href="https://wa.me/923154887946" data-t="hire">Hire me on WhatsApp</a>
@@ -185,7 +185,7 @@ h2.in::after{transform:scaleX(1)}
   <div class="grid">
     <!-- copy this card per project; put screenshot in img/ -->
     <div class="card project">
-      <img src="img/banner.jpg" alt="Project screenshot">
+      <img src="img/banner.jpg" alt="Project screenshot" loading="lazy" decoding="async">
       <h3>Project Name</h3>
       <p>Short description: what it is, who it's for, what you built.</p>
       <a href="#">Live site →</a>
@@ -251,7 +251,7 @@ if(!calm){
  $$("a,.card").forEach(a=>{a.addEventListener("pointerenter",()=>dot.classList.add("big"));a.addEventListener("pointerleave",()=>dot.classList.remove("big"))});
  // hero parallax
  const hero=document.querySelector(".hero");
- addEventListener("scroll",()=>hero.style.backgroundPositionY=scrollY*.4+"px",{passive:true});
+ addEventListener("scroll",()=>hero.style.backgroundPositionY=document.documentElement.classList.contains("q-low")?"":scrollY*.4+"px",{passive:true}); // LOW quality tier: no banner repaint on every scroll
 }
 </script>
 </body>

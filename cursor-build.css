@@ -24,7 +24,7 @@ html.cb .cb-drag{position:relative;z-index:5}
 
 /* liquid motion: springs drive these transforms, so CSS must not ease them as well */
 .cb-anim{transition-property:color,background-color,border-color,box-shadow!important}
-html.lq .btn:hover,html.lq .tags span:hover,html.lq .project:hover img{transform:none}
+html.lq:not(.q-low) .btn:hover,html.lq:not(.q-low) .tags span:hover,html.lq:not(.q-low) .project:hover img{transform:none}
 html.lq #dot,html.lq #glow{left:0!important;top:0!important;transition:opacity .3s}
 html.lq #dot{margin:0!important}
 html.lq #dot.lq-big{background:#3cc8f02e;box-shadow:0 0 0 1px #3cc8f066}
@@ -33,6 +33,24 @@ html.lq #dot.lq-big{background:#3cc8f02e;box-shadow:0 0 0 1px #3cc8f066}
 .lq-bg{position:absolute;inset:0;width:100%;height:100%;visibility:visible}
 html.lenis,html.lenis body{height:auto}
 html.lenis{scroll-behavior:auto}
+
+/* quality tiers (html.q-high / q-medium / q-low, set by cursor-build.js): same layout and colours, cheaper effects */
+html.lq nav,html.lq #cb-skip{-webkit-backdrop-filter:blur(var(--glass,8px));backdrop-filter:blur(var(--glass,8px))}
+html.lq nav{transition:height .3s,background .3s,backdrop-filter .5s,-webkit-backdrop-filter .5s}
+html.q-low nav{-webkit-backdrop-filter:none;backdrop-filter:none;background:#070b12f2}
+html.q-low #cb-skip{-webkit-backdrop-filter:none;backdrop-filter:none;background:#0f1622f2}
+html.q-medium .blobwrap::before{animation:spin 12s linear infinite;border-radius:42% 58% 70% 30%/45% 45% 55% 55%;filter:blur(10px)} /* no shape morph: one raster the compositor spins */
+html.q-low .blobwrap::before{animation:none;filter:none;border-radius:50%;background:radial-gradient(closest-side,#3cc8f0b3,#1b3f8f66 60%,transparent)}
+html.q-low .hero img,html.q-low .cb-ico{filter:none}
+html.q-low h1 span,html.q-low .tags span{animation:none}
+html.q-low .cb-tag,html.q-low .cb-caret,html.q-low .cb-ring{box-shadow:none}
+html.q-low .liquid{filter:saturate(140%)}
+html.q-low .liquid i{animation:none;background:radial-gradient(closest-side,var(--c) 30%,transparent)}
+html.q-low .liquid i.cb-v{animation:q-in .8s ease-out both}
+@keyframes q-in{from{opacity:0}}
+html.q-low .lq-bg{opacity:0;transition:opacity .5s}
+html.cb-hero-off .hero *,html.cb-hero-off .hero ::before,html.cb-hero-off .hero ::after{animation-play-state:paused} /* hero decorations rest off screen */
+#cb-debug{position:fixed;left:12px;bottom:12px;z-index:61;visibility:visible;pointer-events:none;font:600 11px/1 ui-monospace,Consolas,monospace;color:#9fe8ff;background:#070b12e6;border:1px solid #1c2a3b;border-radius:6px;padding:6px 8px}
 
 /* overlay: pinned to the page so cursors stay on their targets while you scroll */
 .cb-layer{--g:#ff5ac8;position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;overflow:clip;pointer-events:none;z-index:50;visibility:visible}
@@ -56,8 +74,8 @@ html.lenis{scroll-behavior:auto}
 .cb-sel{position:absolute}
 .cb-sel>*{position:absolute;left:0;top:0;transform-origin:0 0}
 .cb-sel .f{width:100%;height:100%;background:color-mix(in srgb,var(--c) 7%,transparent)}
-.cb-sel .x{width:0;height:1px;background:var(--c)}
-.cb-sel .y{width:1px;height:0;background:var(--c)}
+.cb-sel .x{width:100%;height:1px;background:var(--c)}
+.cb-sel .y{width:1px;height:100%;background:var(--c)}
 .cb-sel .k{width:8px;height:8px;margin:-4px 0 0 -4px;background:#070b12;border:1.5px solid var(--c);border-radius:2px}
 .cb-sel .l{margin:8px 0 0 8px;white-space:nowrap;font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#04121a;background:var(--c);padding:3px 5px;border-radius:4px}
 .cb-ring{position:absolute;border:2px solid var(--c);box-shadow:0 0 16px var(--c),inset 0 0 12px color-mix(in srgb,var(--c) 40%,transparent)}

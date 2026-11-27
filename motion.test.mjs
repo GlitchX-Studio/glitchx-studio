@@ -22,4 +22,22 @@ for (const ms of [300, 700, 1200]) assert.ok(Math.abs(run(timed(ms), 120, ms / 1
 // retargeting mid-flight keeps the velocity (interruptible, no dead stop)
 const s = run(SOFT, 60, .1); const v = s.v; s.to(-50); assert.equal(s.v, v);
 
-console.log('motion core: ok');
+// quality core: tier rules + live-fps watchdog (sliced out the same way, with the real FPS thresholds)
+const FPS = Function(`return ${src.match(/const FPS = (\{[^}]*\})/)[1]}`)();
+const qc = src.slice(src.indexOf('// ---- quality core'), src.indexOf('// ---- end quality core'));
+const { pickTier, slow } = new Function('FPS', `${qc}; return { pickTier, slow };`)(FPS);
+assert.equal(pickTier({}), 'high', 'values a browser hides (Safari, Firefox) must not count against the device');
+assert.equal(pickTier({ fps: 30 }), 'low'); assert.equal(pickTier({ fps: 50 }), 'medium'); assert.equal(pickTier({ fps: 60 }), 'high');
+for (const d of [{ mem: 2 }, { cores: 2 }, { saveData: true }, { net: '2g' }, { net: 'slow-2g' }]) assert.equal(pickTier(d), 'low', JSON.stringify(d));
+for (const d of [{ mem: 4 }, { cores: 4 }, { phone: true }, { gl: false }]) assert.equal(pickTier(d), 'medium', JSON.stringify(d));
+assert.equal(pickTier({ mem: 8, cores: 8, net: '4g', gl: true, phone: false, fps: 60 }), 'high');
+const win = () => ({ t: 0, n: 0, bad: 0, fps: 0 });
+const feed = (fps, secs, w = win()) => { const hits = []; for (let t = 0; t < secs * 1000; t += 1000 / fps) if (slow(w, 1000 / fps)) hits.push(Math.round(t)); return hits; };
+assert.deepEqual(feed(60, 20), [], 'smooth 60 fps never steps down');
+const h40 = feed(40, 10);
+assert.ok(h40.length >= 2 && h40[0] >= 2900 && h40[0] <= 3100, `40 fps: first step after ~3 s, got ${h40}`);
+assert.ok(h40.every((t, i) => !i || t - h40[i - 1] >= 2900), `40 fps: steps at least ~3 s apart, got ${h40}`);
+const w = win(); feed(60, 1, w);
+assert.equal(slow(w, 500), false, 'a single 500 ms hitch'); assert.deepEqual(feed(60, 5, w), [], 'one hitch alone never steps down');
+
+console.log('motion + quality core: ok');

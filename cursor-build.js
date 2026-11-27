@@ -3,18 +3,31 @@
 (() => {
 'use strict';
 // ======================= SETTINGS =======================
-const START_DELAY = 2500;    // ms of empty page before the swarm arrives
-const HERO_CURSORS = 30;     // cursors for nav + hero
-const SECTION_CURSORS = 20;  // cursors for each section after that
 const MAX_ON_SCREEN = 40;    // extra jobs wait in a queue
-const HERO_TIME = 4500;      // ms to build nav + hero
-const SECTION_TIME = 2500;   // ms to build each later section
 const SPEED = 1;             // multiplies every timing (0.5 = twice as fast, 2 = half speed)
 const FAILSAFE = 8000;       // a started section still unfinished after this pours in at once
-const LIQUID = 1;            // 0 = off … 1 = full: goo, distortion, wobble
-const TRAILS = true;         // fading ribbon trail behind every cursor
-const SMOOTH_SCROLL = true;  // inertia scrolling (Lenis, loaded from the CDN below)
-const QUALITY = 'auto';      // 'auto' | 'high' | 'low'. auto: under ~50 fps in the first second → heavy filters off
+const LIQUID = 1;            // 0 = off … 1 = full: goo, distortion, wobble (each tier scales it by its `liquid`)
+const TRAILS = true;         // ribbon trail behind every cursor (its length is per tier)
+const SMOOTH_SCROLL = true;  // inertia scrolling (Lenis, loaded from the CDN below) on the tiers that use it
+const QUALITY = 'auto';      // 'auto' | 'high' | 'medium' | 'low'. ?quality=… in the URL wins; ?debug shows the tier + live fps
+// Quality tiers. auto picks one before the show (quick device checks + a ~1 s benchmark), then steps down one tier,
+// never up, if the page stays under FPS.watch. Layout, content and colours are the same on every tier.
+//   heroCursors, sectionCursors   cursors for nav + hero, for each later section
+//   startDelay, heroTime, sectionTime   ms of empty page before the show, ms to build the hero, each later section
+//   liquid    0…1 wobble, squash and jelly (× LIQUID)       goo       arrival blob, droplets, drips, liquid-edged big reveals
+//   trail     ms of ribbon behind each cursor (0 = none)    trailRes  × resolution of the effects canvas (trails, ripples)
+//   displace  SVG water distortion (never on Safari/iOS)    blur      blur on letters, images and pour-ins
+//   text      'letters' | 'words' | 'wipe' (the real text shows through a clip that follows the caret)
+//   bgRes     CSS px per living-background pixel (0 = static CSS gradient)   bgFps   background redraws per second
+//   smoothScroll  Lenis inertia (off: not even downloaded)  follower  'liquid' | 'simple' | 'none'
+//   hovers    'spring' (magnetic, jelly) | 'css'            glass     nav + skip-button backdrop blur in px (0 = solid colour)
+//   dpr       canvas resolution cap, × devicePixelRatio
+const TIERS = {
+  high:   { heroCursors: 30, sectionCursors: 20, startDelay: 2500, heroTime: 4500, sectionTime: 2500, liquid: 1,  goo: true,  trail: 200, trailRes: 1,  displace: true,  blur: true,  text: 'letters', bgRes: 8,  bgFps: 60, smoothScroll: true,  follower: 'liquid', hovers: 'spring', glass: 8, dpr: 2 },
+  medium: { heroCursors: 15, sectionCursors: 10, startDelay: 2500, heroTime: 4000, sectionTime: 2200, liquid: .7, goo: false, trail: 110, trailRes: .5, displace: false, blur: false, text: 'words',   bgRes: 12, bgFps: 30, smoothScroll: true,  follower: 'simple', hovers: 'spring', glass: 4, dpr: 1.5 },
+  low:    { heroCursors: 6,  sectionCursors: 4,  startDelay: 1000, heroTime: 2600, sectionTime: 1600, liquid: 0,  goo: false, trail: 0,   trailRes: 1,  displace: false, blur: false, text: 'wipe',    bgRes: 0,  bgFps: 0,  smoothScroll: false, follower: 'none',   hovers: 'css',    glass: 0, dpr: 1 },
+};
+const FPS = { low: 40, medium: 55, watch: 50 }; // benchmark under low → LOW, under medium → MEDIUM; live fps under watch → one tier down
 // ========================================================
 const LENIS_URL = 'https://cdn.jsdelivr.net/npm/lenis@1.3.27/dist/lenis.min.js';
 const LENIS_SRI = 'sha384-R18XzqnxvVLEF+BYfhpmDx30v7eP83fAckyfoRzK7/Uf6nGqufcmsk0eAKo7S3RU';
@@ -25,8 +38,9 @@ const BUILD = !html.classList.contains('cb-done'); // false: the head failsafe a
 
 const MOBILE = innerWidth < 768, HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const K = SPEED * (MOBILE ? 0.8 : 1);                 // phones: a bit faster
-const LQ = Math.max(0, Math.min(1, LIQUID));
-let HEAVY = QUALITY !== 'low' && !MOBILE && LQ > 0;   // blur + displacement filters (QUALITY auto may switch them off)
+const UA = navigator.userAgent, WEBKIT = /AppleWebKit/.test(UA) && !/Chrome\/|Chromium|Edg\/|OPR\//.test(UA); // Safari and every iOS browser: SVG filters are slow there
+const ARGS = new URLSearchParams(location.search), DEBUG = ARGS.has('debug');
+let tier = '', Q = null, LQ = 0, GOO = false, SVGFX = false; // current tier (setTier): name, its TIERS row, liquid amount, goo on, SVG distortion on
 const COLORS = ['#3cc8f0', '#2ad4c6', '#9fe8ff', '#7aa8ff', '#5ee6ff'], GUIDE = '#ff5ac8', ACCENT = '#3cc8f0';
 const STOP = new Error('cb-stop');
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -54,24 +68,138 @@ class Spring {
 const timed = (ms, z = .8) => { const w = 4.6 / Math.max(.05, ms / 1000); return { k: w * w, c: 2 * z * w }; };
 const sub = (dt, f) => { const n = Math.ceil(dt * 240 - 1e-6) || 1; for (let i = 0; i < n; i++) f(dt / n); }; // fixed small steps: same motion at 60/120/144 Hz
 
-const loop = new Set(); let raf = 0, last = 0;
+// a job returns true while it still moves something; when none does, the loop stops (no CPU) until input or new motion wakes it
+const loop = new Set(); let raf = 0, last = 0, fresh = true, inFrame = false, again = false, frameMs = 0, lenis = null, lenisT = 0, lastInput = 0;
+const V = { x: 0, y: 0, w: innerWidth, h: innerHeight }; // scroll + viewport, read once per frame before any job writes (no forced layout)
 const every = f => (loop.add(f), wake(), f);
-function wake() { if (!raf && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+function wake() {
+  if (inFrame) again = true;
+  else if (!raf && !document.hidden) { last = performance.now(); fresh = true; raf = requestAnimationFrame(frame); }
+}
 function frame(now) {
-  raf = 0;
-  const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now; // long frames (tab switch) never explode the physics
+  raf = 0; inFrame = true; again = false;
+  const ms = now - last; last = now;
+  const dt = fresh ? 1 / 60 : Math.min(.05, Math.max(0, ms) / 1000); // first frame after a wake has no real frame time; long frames never explode the physics
+  frameMs = fresh ? 0 : ms;
+  let busy = false;
+  if (lenis) { // inertia scroll steps first, on its own clock (an idle gap never makes the next glide jump)
+    try { lenisT += dt * 1000; lenis.raf(lenisT); busy = !!lenis.isScrolling; } catch (e) { console.warn('cursor-build: smooth scroll off:', e); lenis = null; }
+  }
+  V.x = scrollX; V.y = scrollY; V.w = innerWidth; V.h = innerHeight;
   for (const f of loop) {
-    try { if (f(dt, now) === false) loop.delete(f); }
+    try { if (f(dt, now)) busy = true; }
     catch (e) { loop.delete(f); console.error('cursor-build:', e); if (f.vital) bail(); }
   }
-  if (loop.size) raf = requestAnimationFrame(frame);
+  if (frameMs) watch(frameMs);
+  fresh = inFrame = false;
+  if (busy || again) raf = requestAnimationFrame(frame); else asleep();
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else wake(); });
+const poke = () => { lastInput = performance.now(); wake(); };
+['wheel', 'pointerdown', 'pointermove', 'click', 'keydown', 'touchstart', 'scroll', 'resize'].forEach(t => addEventListener(t, poke, { passive: true }));
 
 const timers = new Set(); // waits in loop time, so nothing needs its own timer
-const later = (ms, fn) => { const t = { at: performance.now() + ms, fn }; timers.add(t); return t; };
+const later = (ms, fn) => { const t = { at: performance.now() + ms, fn }; timers.add(t); wake(); return t; };
 const pause = ms => new Promise(r => later(ms, r));
-every((dt, now) => { for (const t of timers) if (now >= t.at) { timers.delete(t); t.fn(); } });
+every((dt, now) => { for (const t of timers) if (now >= t.at) { timers.delete(t); t.fn(); } return timers.size > 0; });
+
+// ---------- quality tiers: picked before the show, then the page steps down (never up) if it can't keep up ----------
+// ---- quality core (pure; motion.test.mjs checks it)
+// device facts → tier name. A value the browser hides (undefined) never counts against it: the benchmark decides instead.
+function pickTier(d) {
+  if (d.mem <= 2 || d.cores <= 2 || d.saveData || /^(slow-)?2g$/.test(d.net) || d.fps < FPS.low) return 'low';
+  if (d.mem <= 4 || d.cores <= 4 || d.phone || d.gl === false || d.fps < FPS.medium) return 'medium';
+  return 'high';
+}
+// live fps, counted in 1.5 s windows of running frames; true after two slow windows in a row (≈3 s), so one step per ~3 s at most
+function slow(w, ms) {
+  w.t += ms; w.n++;
+  if (w.t < 1500) return false;
+  w.fps = w.n * 1000 / w.t; w.t = w.n = 0;
+  w.bad = w.fps < FPS.watch ? w.bad + 1 : 0;
+  if (w.bad < 2) return false;
+  w.bad = 0; return true;
+}
+// ---- end quality core
+const ORDER = ['low', 'medium', 'high'], onTier = [], fpsWin = { t: 0, n: 0, bad: 0, fps: 0 }, STORE = 'cb-tier';
+const valid = q => ORDER.includes(q) ? q : null, lower = (a, b) => ORDER.indexOf(a) < ORDER.indexOf(b) ? a : b;
+function facts() { // quick checks; software WebGL (SwiftShader, llvmpipe, Microsoft Basic Render Driver) counts as no WebGL
+  const n = navigator, c = n.connection || {};
+  const d = { mem: n.deviceMemory, cores: n.hardwareConcurrency, saveData: c.saveData, net: c.effectiveType, phone: matchMedia('(hover: none) and (pointer: coarse)').matches };
+  try {
+    const gl = document.createElement('canvas').getContext('webgl'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    d.gl = !!gl && !/swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    const lose = gl && gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+  } catch { d.gl = false; }
+  return d;
+}
+function setTier(name, smooth) { // smooth: a step down mid-visit (heavy effects fade out); otherwise the page is still blank
+  tier = name; Q = TIERS[name]; LQ = clamp(LIQUID, 0, 1) * Q.liquid; GOO = Q.goo && LQ > 0; SVGFX = Q.displace && !WEBKIT;
+  ORDER.forEach(n => html.classList.toggle('q-' + n, n === name));
+  html.style.setProperty('--glass', Q.glass + 'px');
+  onTier.forEach(f => f(smooth));
+  wake();
+}
+let forced = valid(ARGS.get('quality')) || valid(QUALITY), stored = null, watchFrom = Infinity, badge = null;
+try { stored = valid(localStorage.getItem(STORE)); } catch { /* storage blocked: detect every visit */ }
+const FACTS = forced ? null : facts();
+// shortcut: a stored tier never expires, so one slow visit keeps later visits on it; store a date and let it lapse if that shows
+setTier(forced || (stored ? lower(pickTier(FACTS), stored) : pickTier(FACTS)), false);
+function stepDown() {
+  if (tier === 'low') return;
+  setTier(ORDER[ORDER.indexOf(tier) - 1], true);
+  if (!forced) try { localStorage.setItem(STORE, tier); } catch { /* storage blocked */ }
+  console.info(`cursor-build: under ${FPS.watch} fps, quality → ${tier}`);
+}
+function watch(ms) { // passive: counts the frames the loop runs anyway and never keeps it awake
+  if (performance.now() < watchFrom) return; // the benchmark + the first second of the show don't count
+  const down = slow(fpsWin, ms);
+  if (!fpsWin.n) say(Math.round(fpsWin.fps) + ' fps');
+  if (down && !forced) stepDown();
+}
+function asleep() { say('idle'); }
+function say(s) { if (badge) badge.textContent = `${tier} · ${s}`; }
+if (DEBUG) { // ?debug: a corner badge with tier + live fps, and hooks for testing
+  badge = document.createElement('div'); badge.id = 'cb-debug'; badge.dataset.build = 'none'; badge.setAttribute('aria-hidden', 'true');
+  document.body.append(badge); say('…'); onTier.push(() => say('…'));
+  window.cbDebug = { facts: FACTS, tier: () => tier, idle: () => !raf, down: stepDown, watch: () => { forced = null; } };
+}
+// ~1 s hidden test run of the real kind of work at HIGH settings: a full swarm of springs with flocking, plus ribbons and
+// glows drawn on the still-empty effects canvas with destination-out (nothing shows; the GPU still does the work)
+function bench() {
+  return new Promise(done => {
+    const ps = Array.from({ length: TIERS.high.heroCursors }, () => ({ x: rnd(0, V.w), y: rnd(0, V.h), vx: 0, vy: 0, tr: [] }));
+    const ft = [], d = Math.min(devicePixelRatio || 1, TIERS.high.dpr), g = fg;
+    let run = 0;
+    fx.width = V.w * d; fx.height = V.h * d;
+    const job = (dt, now) => {
+      let more = false;
+      try {
+        run += frameMs; if (run > 200 && frameMs) ft.push(frameMs); // the first 200 ms warm up
+        for (const a of ps) {
+          let ax = 0, ay = 0;
+          for (const b of ps) { const dx = b.x - a.x, dy = b.y - a.y, r = hyp(dx, dy); if (r > .1 && r < 80) { ax -= dx / r * 900; ay -= dy / r * 900; } }
+          const tx = V.w * (.5 + .35 * Math.cos(now / 900 + a.y * .01)), ty = V.h * (.5 + .35 * Math.sin(now / 700 + a.x * .01));
+          sub(dt, h => { a.vx += ((tx - a.x) * 26 - a.vx * 6 + ax) * h; a.vy += ((ty - a.y) * 26 - a.vy * 6 + ay) * h; a.x += a.vx * h; a.y += a.vy * h; });
+          a.tr.push({ x: a.x, y: a.y }); if (a.tr.length > 14) a.tr.shift();
+        }
+        g.setTransform(d, 0, 0, d, 0, 0); g.globalCompositeOperation = 'destination-out';
+        for (const a of ps) {
+          if (a.tr.length > 2) ribbon(g, a.tr, '60,200,240', 3.4);
+          const gr = g.createRadialGradient(a.x, a.y, 0, a.x, a.y, 40);
+          gr.addColorStop(0, 'rgba(60,200,240,.6)'); gr.addColorStop(1, 'rgba(60,200,240,0)');
+          g.fillStyle = gr; g.fillRect(a.x - 40, a.y - 40, 80, 80);
+        }
+        more = run < 1200;
+      } catch (e) { console.warn('cursor-build: benchmark skipped:', e); ft.length = 0; }
+      g.globalCompositeOperation = 'source-over';
+      if (more) return true;
+      loop.delete(job); fxSize();
+      ft.sort((a, b) => a - b); done(ft.length ? 1000 / ft[ft.length >> 1] : undefined); // median frame: one hitch doesn't decide
+    };
+    every(job).vital = true; // the head failsafe is already off: if this throws, show the page
+  });
+}
 
 // ---------- element motion: each animated element gets springs; one writer composes them ----------
 const ID = { x: 0, y: 0, s: 1, q: 0, r: 0, rx: 0, ry: 0, k: 0, o: 1, b: 0, d: 0 }; // q = squash (jelly), k = skew, b = blur, d = distortion
@@ -84,7 +212,7 @@ function mo(el) {
     m = el.cbm = { el, ind: el.classList.contains('cb-ink') ? false : null, base: '' }; // ink letters are ours: nothing to read
     for (const k in ID) m[k] = new Spring(ID[k], k === 'q' ? BOUNCY : k === 'd' ? WOBBLE : SNAPPY);
   }
-  if (!moving.has(m)) { moving.add(m); el.classList.add('cb-anim'); }
+  if (!moving.has(m)) { moving.add(m); el.classList.add('cb-anim'); wake(); }
   return m;
 }
 const near = (s, v) => Math.abs(s.x - v) < 1e-3;
@@ -100,33 +228,36 @@ function paint(m) {
 }
 every(dt => {
   for (const m of moving) if (m.ind == null) { const f = getComputedStyle(m.el).filter; m.ind = ownTransform(m.el); m.base = f === 'none' ? '' : f; } // reads first, then writes
+  let busy = false;
   for (const m of moving) {
+    if (!m.el.isConnected) { if (m.fid) pool.push(m.fid); moving.delete(m); continue; } // taken off the page (skip button, guides, rings)
     const act = KEYS.map(k => m[k]).filter(s => s.v || s.x !== s.t); // springs exactly at rest cost nothing
     sub(dt, h => { for (const s of act) s.step(h); });
     if (Math.abs(m.d.x) > .05 || !m.d.rest) { // liquid distortion: borrow an SVG filter only while it wobbles
-      if (!m.fid && HEAVY) m.fid = pool.pop();
+      if (!m.fid && SVGFX) m.fid = pool.pop();
       if (m.fid) m.fid.map.setAttribute('scale', m.d.x.toFixed(1));
     } else if (m.fid) { pool.push(m.fid); m.fid = null; }
-    let done = !m.fid;
-    if (done) for (const k in ID) if (!m[k].rest || m[k].t !== ID[k]) { done = false; break; }
-    if (done) for (const k in ID) m[k].snap(ID[k]);
+    const still = !m.fid && KEYS.every(k => m[k].rest), home = still && KEYS.every(k => m[k].t === ID[k]);
+    if (still) for (const k of KEYS) m[k].snap(m[k].t); // land exactly: a resting element costs nothing
     paint(m);
-    if (done) { moving.delete(m); m.el.classList.remove('cb-anim'); }
+    if (home) { moving.delete(m); m.el.classList.remove('cb-anim'); } else if (!still) busy = true;
   }
+  return busy; // resting away from home (a hovered card): stays listed, but the loop may sleep
 });
 
 // turbulence + displacement: an element seen through moving water. Pooled; heavy, so short and small.
 const pool = [];
-if (HEAVY) {
+if (SVGFX) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('aria-hidden', 'true'); svg.dataset.build = 'none'; svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
   svg.innerHTML = Array.from({ length: 6 }, (_, i) => `<filter id="lq-d${i}" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${(.011 + i * .002).toFixed(3)} ${(.028 + i * .004).toFixed(3)}" numOctaves="1" seed="${i + 3}"/><feDisplacementMap in="SourceGraphic" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter>`).join('');
   document.body.append(svg);
   svg.querySelectorAll('filter').forEach(f => pool.push({ id: f.id, map: f.lastChild }));
 }
-const distort = (el, amt) => { // big things (or low power) get a cheap jelly wobble instead of the filter
+const distort = (el, amt) => { // HIGH only; big things (and Safari/iOS) get a cheap jelly wobble instead of the SVG filter
+  if (!Q.displace) return;
   const r = el.getBoundingClientRect();
-  if (HEAVY && r.width * r.height < 2.5e5 && (pool.length || (el.cbm && el.cbm.fid))) mo(el).d.from(amt * LQ).to(0);
+  if (SVGFX && r.width * r.height < 2.5e5 && (pool.length || (el.cbm && el.cbm.fid))) mo(el).d.from(amt * LQ).to(0);
   else { const m = mo(el); m.q.v = Math.max(m.q.v, amt * .012 * LQ); } // max, not +=: repeated kicks never pile up
 };
 
@@ -140,27 +271,29 @@ addEventListener('pointermove', e => {
   mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = e.timeStamp; mouse.on = true;
 }, { passive: true });
 document.addEventListener('mouseleave', () => { mouse.on = false; });
-every(dt => { const f = Math.exp(-dt * 12); mouse.vx *= f; mouse.vy *= f; });
+every(dt => { const f = Math.exp(-dt * 12); mouse.vx *= f; mouse.vy *= f; return Math.abs(mouse.vx) + Math.abs(mouse.vy) > 1; });
 const idle = el => !el.cbBusy && (!BUILD || html.classList.contains('cb-done') || !!el.closest('.cb-v'));
 
-// inertia scrolling; its step runs first in the frame so everything else sees this frame's scroll position
-if (SMOOTH_SCROLL) {
+// inertia scrolling, only on tiers that use it (LOW never downloads it); frame() steps it first, so every job sees this frame's scroll
+function loadLenis() {
+  if (!SMOOTH_SCROLL || !Q.smoothScroll || loadLenis.done) return;
+  loadLenis.done = true;
   const s = document.createElement('script');
   s.src = LENIS_URL; s.integrity = LENIS_SRI; s.crossOrigin = 'anonymous'; s.async = true;
   s.onload = () => {
-    try {
-      const lenis = new Lenis({ anchors: true, lerp: .09 }), rest = [...loop]; // anchors: nav links glide (the native jump still sets the hash + focus point)
-      loop.clear(); every((dt, now) => { lenis.raf(now); }); rest.forEach(f => loop.add(f));
-    } catch (e) { console.warn('cursor-build: smooth scroll off:', e); }
+    try { if (Q.smoothScroll) { lenis = new Lenis({ anchors: true, lerp: .09 }); wake(); } } // anchors: nav links glide (the native jump still sets the hash + focus point)
+    catch (e) { console.warn('cursor-build: smooth scroll off:', e); }
   };
   document.head.append(s);
 }
+onTier.push(() => { if (lenis && !Q.smoothScroll) { lenis.destroy(); lenis = null; } }); // stepped down to LOW: native scrolling from here on
+if (!BUILD) { loadLenis(); watchFrom = performance.now() + 1000; } // page already shown: no benchmark, just the quick checks + the watchdog
 
 // scroll speed stretches the content a little; a spring brings it back when scrolling stops
 let scrollV = 0, lastY = scrollY;
 const skew = new Spring(0, SOFT), wraps = $$('.hero > .wrap, section > .wrap');
 every(dt => {
-  const y = scrollY; if (dt > 0) scrollV = (y - lastY) / dt; lastY = y;
+  const y = V.y, moved = y !== lastY; if (dt > 0) scrollV = (y - lastY) / dt; lastY = y;
   skew.to(clamp(-scrollV * .0011, -2.2, 2.2));
   sub(dt, h => skew.step(h));
   const s = Math.abs(skew.x) < .01 ? 0 : +skew.x.toFixed(3);
@@ -169,10 +302,11 @@ every(dt => {
     if (v === w.cbSk) continue;
     w.cbSk = v; w.style.transform = v ? `skewY(${v}deg) scaleY(${(1 + Math.abs(v) * .012).toFixed(4)})` : ''; w.style.willChange = v ? 'transform' : '';
   }
+  return moved || !skew.rest;
 });
 
 // living liquid background: the .liquid blobs redrawn on a tiny canvas (CSS upscaling blurs it for free)
-const bg = (() => {
+let bg = !Q.bgRes ? null : (() => { // LOW: no canvas, a static CSS gradient (cursor-build.css)
   const liq = document.querySelector('.liquid'); if (!liq) return null;
   liq.classList.add('lq-on');
   const cv = document.createElement('canvas'), g = cv.getContext('2d'), M = () => Math.max(innerWidth, innerHeight);
@@ -185,7 +319,7 @@ const bg = (() => {
   });
   const inks = [], waves = [];
   let W = 0, Hh = 0, sc = 8;
-  const size = () => { sc = HEAVY ? 8 : 12; W = cv.width = Math.ceil(innerWidth / sc); Hh = cv.height = Math.ceil(innerHeight / sc); };
+  const size = () => { sc = Q.bgRes || sc; W = cv.width = Math.ceil(innerWidth / sc); Hh = cv.height = Math.ceil(innerHeight / sc); };
   size(); addEventListener('resize', size);
   const spot = (x, y, r, c, a) => {
     if (a < .004 || r < 1) return;
@@ -195,29 +329,34 @@ const bg = (() => {
   };
   const stir = (x, y, vx, vy, k) => {
     for (const b of blobs) {
-      const R = b.hr * M() * 1.25, d = hyp(x - b.fx - b.x.x, y - b.fy - b.y.x);
+      const R = b.hr * Math.max(V.w, V.h) * 1.25, d = hyp(x - b.fx - b.x.x, y - b.fy - b.y.x);
       if (d < R) { const f = (1 - d / R) * k; b.x.v += vx * f; b.y.v += vy * f; }
     }
   };
-  every((dt, now) => {
-    const t = now / 1000, vw = innerWidth, vh = innerHeight, m = M();
+  let alive = 1, clock = 0, drawn = 0, still = false;
+  const job = (dt, now) => {
+    // nobody around (no input for 4 s, no swarm): the drift calms to a stop and the canvas stops redrawing, so an idle page costs nothing
+    alive += ((swarmOn || now - lastInput < 4000 ? 1 : 0) - alive) * (1 - Math.exp(-dt * 1.5));
+    const t = clock += dt * alive, vw = V.w, vh = V.h, m = Math.max(vw, vh);
     if (mouse.on) stir(mouse.x, mouse.y, mouse.vx, mouse.vy, dt * 1.4);
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, Hh);
-    g.setTransform(1 / sc, 0, 0, 1 / sc, 0, 0); g.globalCompositeOperation = 'lighter';
+    let busy = alive > .002 || inks.length > 0 || waves.length > 0;
     for (const b of blobs) {
       b.fx = (b.hx + Math.sin(t * .11 + b.ph) * .07) * vw; b.fy = (b.hy + Math.cos(t * .09 + b.ph * 1.3) * .06) * vh;
-      if (b.grab) { b.x.to(b.grab.x - scrollX - b.fx); b.y.to(b.grab.y - scrollY - b.fy); } else { b.x.to(0); b.y.to(0); }
+      if (b.grab) { b.x.to(b.grab.x - V.x - b.fx); b.y.to(b.grab.y - V.y - b.fy); } else { b.x.to(0); b.y.to(0); }
       sub(dt, h => { b.x.step(h); b.y.step(h); b.amt.step(h); b.grow.step(h); });
-      spot(b.fx + b.x.x, b.fy + b.y.x, b.hr * m * 1.25 * b.grow.x * (1 + Math.sin(t * .27 + b.ph) * .07), b.rgb, b.a * clamp(b.amt.x, 0, 1.2));
+      if (!(b.x.rest && b.y.rest && b.amt.rest && b.grow.rest)) busy = true;
     }
-    for (let i = inks.length; i--;) {
-      const k = inks[i]; sub(dt, h => { k.r.step(h); k.a.step(h); });
-      if (k.a.x < .005) inks.splice(i, 1); else spot(k.x, k.y, k.r.x, k.c, k.a.x);
-    }
-    for (let i = waves.length; i--;) { // a section's background flows in behind a soft wave edge
-      const w = waves[i]; sub(dt, h => w.f.step(h));
-      const f = clamp(w.f.x, 0, 1); if (f > .985) { waves.splice(i, 1); continue; }
-      const top = w.y - scrollY, x0 = w.x - scrollX, edge = w.dir > 0 ? top + w.h : top, front = w.dir > 0 ? top + w.h * (1 - f) : top + w.h * f;
+    for (let i = inks.length; i--;) { const k = inks[i]; sub(dt, h => { k.r.step(h); k.a.step(h); }); if (k.a.x < .005) inks.splice(i, 1); }
+    for (let i = waves.length; i--;) { const w = waves[i]; sub(dt, h => w.f.step(h)); if (w.f.x > .985) waves.splice(i, 1); }
+    if (!busy) { if (still) return false; still = true; } else still = false; // one last draw at rest, then nothing
+    if (busy && Q.bgFps < 60 && now - drawn < 1000 / Q.bgFps - 4) return true; // MEDIUM: redraws at ~30 fps
+    drawn = now;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, Hh);
+    g.setTransform(1 / sc, 0, 0, 1 / sc, 0, 0); g.globalCompositeOperation = 'lighter';
+    for (const b of blobs) spot(b.fx + b.x.x, b.fy + b.y.x, b.hr * m * 1.25 * b.grow.x * (1 + Math.sin(t * .27 + b.ph) * .07), b.rgb, b.a * clamp(b.amt.x, 0, 1.2));
+    for (const k of inks) spot(k.x, k.y, k.r.x, k.c, k.a.x);
+    for (const w of waves) { // a section's background flows in behind a soft wave edge
+      const f = clamp(w.f.x, 0, 1), top = w.y - V.y, x0 = w.x - V.x, edge = w.dir > 0 ? top + w.h : top, front = w.dir > 0 ? top + w.h * (1 - f) : top + w.h * f;
       g.beginPath(); g.moveTo(x0, edge);
       for (let x = 0; x <= w.w + 40; x += 40) g.lineTo(x0 + x, front + Math.sin(x / 170 + t * 2.2) * 22 * (1 - f * .5));
       g.lineTo(x0 + w.w, edge); g.closePath();
@@ -225,21 +364,29 @@ const bg = (() => {
       gr.addColorStop(0, `rgba(60,200,240,${a})`); gr.addColorStop(1, 'rgba(60,200,240,0)');
       g.fillStyle = gr; g.fill();
     }
+    return busy;
+  };
+  every(job);
+  onTier.push(() => { // HIGH ↔ MEDIUM: new resolution; LOW: the canvas fades out (CSS) while the static gradient fades in
+    if (Q.bgRes) return size();
+    later(600, () => { cv.remove(); loop.delete(job); bg = null; });
   });
   return {
     size, stir,
     blob: el => blobs.find(b => b.i === el),
-    show: el => blobs.forEach(b => { if (!el || b.i === el) { b.amt.to(1); b.grow.to(1); } }),
-    ink: (x, y, c, r) => inks.push({ x, y, c, r: new Spring(r, POUR).to(r * 2.4), a: new Spring(.9, { k: 2.2, c: 3 }).to(0) }),
+    show: el => { blobs.forEach(b => { if (!el || b.i === el) { b.amt.to(1); b.grow.to(1); } }); wake(); },
+    ink: (x, y, c, r) => { inks.push({ x, y, c, r: new Spring(r, POUR).to(r * 2.4), a: new Spring(.9, { k: 2.2, c: 3 }).to(0) }); wake(); },
     wave(el, dir) {
       const now = performance.now(); if (now - (el.cbWave || 0) < 1500) return; el.cbWave = now;
-      const r = docRect(el); waves.push({ x: r.x, y: r.y, w: r.w, h: Math.min(r.h, innerHeight * 1.2), dir, f: new Spring(0, { k: 7, c: 5 }).to(1) });
+      const r = docRect(el); waves.push({ x: r.x, y: r.y, w: r.w, h: Math.min(r.h, innerHeight * 1.2), dir, f: new Spring(0, { k: 7, c: 5 }).to(1) }); wake();
     },
   };
 })();
+const heroEl = document.querySelector('.hero'); // its looping CSS decorations (title shine, logo halo) pause while it is off screen
+if (heroEl) new IntersectionObserver(([e]) => html.classList.toggle('cb-hero-off', !e.isIntersecting)).observe(heroEl);
 if (bg) { // moving between built sections: the next one's background flows in
   const wio = new IntersectionObserver(es => es.forEach(e => {
-    if (e.isIntersecting && (!BUILD || e.target.cbDone || html.classList.contains('cb-done'))) bg.wave(e.target, scrollV >= 0 ? 1 : -1);
+    if (bg && e.isIntersecting && (!BUILD || e.target.cbDone || html.classList.contains('cb-done'))) bg.wave(e.target, scrollV >= 0 ? 1 : -1);
   }), { threshold: .15 });
   $$('section, footer').forEach(s => wio.observe(s));
 }
@@ -249,7 +396,7 @@ const dot = document.getElementById('dot'), glow = document.getElementById('glow
 if (HOVER && dot && glow) {
   const P = { x: new Spring(0, SNAPPY), y: new Spring(0, SNAPPY), w: new Spring(10, BOUNCY), h: new Spring(10, BOUNCY), r: new Spring(5, BOUNCY) };
   const G = { x: new Spring(0, SOFT), y: new Spring(0, SOFT) }, st = new Spring(0, SNAPPY), all = [P.x, P.y, P.w, P.h, P.r, G.x, G.y, st];
-  let over = null, box = null, shown = false;
+  let over = null, box = null, shown = false, mode = Q.follower;
   document.addEventListener('pointerover', e => {
     over = e.target.closest ? e.target.closest('a, button, .card, .tags > *') : null;
     box = null;
@@ -259,30 +406,36 @@ if (HOVER && dot && glow) {
     }
   }, { passive: true });
   every(dt => {
-    if (!mouse.on) { if (shown) { dot.style.opacity = glow.style.opacity = 0; shown = false; } return; }
+    if (mode !== Q.follower) { mode = Q.follower; dot.style.width = dot.style.height = dot.style.borderRadius = ''; } // tier step: back to the plain CSS dot
+    if (!mouse.on || mode === 'none') { if (shown) { dot.style.opacity = glow.style.opacity = 0; shown = false; } return false; }
     if (!shown) { P.x.snap(mouse.x); P.y.snap(mouse.y); G.x.snap(mouse.x); G.y.snap(mouse.y); dot.style.opacity = glow.style.opacity = 1; shown = true; }
+    const liquid = mode === 'liquid';
     let tx = mouse.x, ty = mouse.y, w = 10, h = 10, r = 5;
-    if (box && over.isConnected) { // hug the button (and follow its magnetic pull)
-      const m = over.cbm, cx = box.x - scrollX + (m ? m.x.x : 0), cy = box.y - scrollY + (m ? m.y.x : 0);
+    if (liquid && box && over.isConnected) { // hug the button (and follow its magnetic pull)
+      const m = over.cbm, cx = box.x - V.x + (m ? m.x.x : 0), cy = box.y - V.y + (m ? m.y.x : 0);
       tx = cx + (mouse.x - cx) * .12; ty = cy + (mouse.y - cy) * .12; w = box.w + 12; h = box.h + 12; r = box.rad + 6;
-    } else if (over) { w = h = 44; r = 22; }
+    } else if (over) { w = h = liquid ? 44 : 30; r = w / 2; }
     dot.classList.toggle('lq-big', w > 12);
     P.x.to(tx); P.y.to(ty); P.w.to(w); P.h.to(h); P.r.to(r); G.x.to(mouse.x); G.y.to(mouse.y);
-    st.to(Math.min(hyp(P.x.v, P.y.v) / 3200, .45) * (w > 12 ? .25 : 1));
+    st.to(liquid ? Math.min(hyp(P.x.v, P.y.v) / 3200, .45) * (w > 12 ? .25 : 1) : 0);
     sub(dt, k => all.forEach(s => s.step(k)));
-    const a = Math.atan2(P.y.v, P.x.v);
-    dot.style.width = Math.max(2, P.w.x) + 'px'; dot.style.height = Math.max(2, P.h.x) + 'px'; dot.style.borderRadius = Math.max(1, P.r.x) + 'px';
-    dot.style.transform = `translate(${P.x.x}px,${P.y.x}px) translate(-50%,-50%) rotate(${a}rad) scale(${1 + st.x},${1 - st.x * .5}) rotate(${-a}rad)`;
+    if (liquid) {
+      const a = Math.atan2(P.y.v, P.x.v);
+      dot.style.width = Math.max(2, P.w.x) + 'px'; dot.style.height = Math.max(2, P.h.x) + 'px'; dot.style.borderRadius = Math.max(1, P.r.x) + 'px';
+      dot.style.transform = `translate(${P.x.x}px,${P.y.x}px) translate(-50%,-50%) rotate(${a}rad) scale(${1 + st.x},${1 - st.x * .5}) rotate(${-a}rad)`;
+    } else dot.style.transform = `translate(${P.x.x}px,${P.y.x}px) translate(-50%,-50%) scale(${(P.w.x / 10).toFixed(3)})`; // MEDIUM: no goo, transform only
     glow.style.transform = `translate(${G.x.x}px,${G.y.x}px)`;
+    return all.some(s => !s.rest);
   });
 }
 
 // hovers: magnetic jelly buttons, springy card tilt, elastic tags, liquid ripple on images
 if (HOVER) {
+  const spring = el => Q.hovers === 'spring' && idle(el); // 'css' (LOW): the page's own CSS hovers take over
   $$('.btn').forEach(b => {
-    b.addEventListener('pointerenter', () => { if (!idle(b)) return; const m = mo(b); m.y.to(-3, SNAPPY); m.q.v += 2.6 * LQ; });
+    b.addEventListener('pointerenter', () => { if (!spring(b)) return; const m = mo(b); m.y.to(-3, SNAPPY); m.q.v += 2.6 * LQ; });
     b.addEventListener('pointermove', e => {
-      if (!idle(b)) return;
+      if (!spring(b)) return;
       const m = mo(b), r = b.getBoundingClientRect();
       m.x.to((e.clientX - (r.left + r.width / 2 - m.x.x)) * .28, SNAPPY); m.y.to((e.clientY - (r.top + r.height / 2 - m.y.x)) * .35 - 3, SNAPPY);
     });
@@ -290,41 +443,31 @@ if (HOVER) {
   });
   $$('.card').forEach(c => {
     c.addEventListener('pointermove', e => {
-      if (!idle(c)) return;
+      if (!spring(c)) return;
       const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5, m = mo(c);
       m.rx.to(-y * 10, SNAPPY); m.ry.to(x * 10, SNAPPY); m.y.to(-4, SNAPPY);
     });
     c.addEventListener('pointerleave', () => { if (!c.cbm || c.cbBusy) return; const m = mo(c); m.rx.to(0, BOUNCY); m.ry.to(0, BOUNCY); m.y.to(0, BOUNCY); });
   });
   $$('.tags > *').forEach(t => {
-    t.addEventListener('pointerenter', () => { if (!idle(t)) return; const m = mo(t); m.y.to(-4, BOUNCY); m.s.to(1.08, BOUNCY); m.q.v += 2 * LQ; });
+    t.addEventListener('pointerenter', () => { if (!spring(t)) return; const m = mo(t); m.y.to(-4, BOUNCY); m.s.to(1.08, BOUNCY); m.q.v += 2 * LQ; });
     t.addEventListener('pointerleave', () => { if (!t.cbm || t.cbBusy) return; const m = mo(t); m.y.to(0, BOUNCY); m.s.to(1, BOUNCY); });
   });
   $$('.project img').forEach(img => {
-    img.addEventListener('pointerenter', () => { if (!idle(img)) return; mo(img).s.to(1.06, SOFT); distort(img, 16); });
-    img.addEventListener('pointermove', e => { const v = hyp(e.movementX, e.movementY); if (v > 8 && idle(img)) distort(img, Math.min(22, v * .8)); });
+    img.addEventListener('pointerenter', () => { if (!spring(img)) return; mo(img).s.to(1.06, SOFT); distort(img, 16); }); // distort: HIGH only
+    img.addEventListener('pointermove', e => { const v = hyp(e.movementX, e.movementY); if (v > 8 && spring(img)) distort(img, Math.min(22, v * .8)); });
     img.addEventListener('pointerleave', () => { if (img.cbm && !img.cbBusy) mo(img).s.to(1, SOFT); });
-  });
-}
-
-// QUALITY auto: median frame time of the first second; slower than ~50 fps drops the heavy filters
-if (QUALITY === 'auto' && HEAVY) {
-  const ft = []; let t0 = 0;
-  every((dt, now) => {
-    if (!t0) { t0 = now; return; }
-    ft.push(dt); if (now - t0 < 1000) return;
-    ft.sort((a, b) => a - b);
-    if (ft[ft.length >> 1] > .02) { HEAVY = false; pool.length = 0; if (bg) bg.size(); console.info('cursor-build: under 50 fps, heavy effects off'); }
-    return false;
   });
 }
 
 // ======================= THE SWARM =======================
 const SCHOOL = { k: 26, c: 6 }, TAG = { k: 170, c: 13 }, FOLLOW = { k: 900, c: 55 }, DRIP = { k: 120, c: 10 }, CARRY = { k: 260, c: 20 };
 const curs = new Set(), goo = [], rings = [], waiters = new Set();
+let swarmOn = false, fxDirty = false, gooK = GOO ? 1 : 0, trailMs = Q.trail; // gooK, trailMs ease to the tier's values, so a step down fades them out
+onTier.push(smooth => { if (!smooth) { gooK = GOO ? 1 : 0; trailMs = Q.trail; } });
 
 // waits run on each section's own clock, so a section can fast-forward (or stop) as a whole
-function until(sec, ok) { return sec && sec.done ? Promise.reject(STOP) : new Promise((res, rej) => waiters.add({ sec, ok, res, rej })); }
+function until(sec, ok) { return sec && sec.done ? Promise.reject(STOP) : new Promise((res, rej) => { waiters.add({ sec, ok, res, rej }); wake(); }); }
 const wait = (sec, ms) => { const t = sec.clock + ms; return until(sec, () => sec.clock >= t); };
 function stopWaiters(sec) { for (const w of waiters) if (w.sec === sec) { waiters.delete(w); w.rej(STOP); } }
 // progress 0→1 on a spring that settles in about `ms` (z < 1 overshoots a hair); f(u) runs every frame
@@ -354,7 +497,7 @@ function cursor(sec, color) {
   if (b) { c.drop.snap(1); c.morph = sec.clock + rnd(120, 380) * K; b.rs.to(Math.max(0, b.rs.t - b.r0 * 1.3 / sec.jobs.length)); }
   else if (sec.hero) c.press.snap(0).to(1, BOUNCY); // no goo (LIQUID 0): pop in
   look(c, 'arrow');
-  curs.add(c);
+  curs.add(c); wake();
   return c;
 }
 function kill(c, now) { // now: gone at once (off screen); else it melts into a droplet and shrinks away
@@ -390,9 +533,10 @@ async function goTo(c, p) {
 }
 // departure: the cursor melts into a droplet that drips into what it built and splashes
 async function bye(c, el) {
+  if (!GOO) return kill(c); // no goo: it just shrinks away
   c.drop.to(1, SNAPPY);
   await until(c.sec, () => c.drop.x > .85);
-  const R = LQ && el && el.isConnected ? docRect(el) : null;
+  const R = el && el.isConnected ? docRect(el) : null;
   if (R && R.w && R.h) {
     c.mode = 'drip'; c.sp = DRIP; c.ax = clamp(c.x, R.x + 4, R.r - 4); c.ay = clamp(c.y + 26, R.y + 4, R.b - 4); c.vy += 160;
     await until(c.sec, () => hyp(c.ax - c.x, c.ay - c.y) < 4);
@@ -434,17 +578,24 @@ function front(x, w, h, ph) { // what is left of a button's primer coat: everyth
   for (let i = 0; i <= 8; i++) p.push(`${(x + Math.sin(i * .9 + ph) * 5 * LQ).toFixed(1)}px ${(h * i / 8).toFixed(1)}px`);
   return `polygon(${w + 20}px 0px, ${p}, ${w + 20}px ${h}px)`;
 }
+// LOW text: the real text shows through a clip that follows the caret. k: the current line (top/bottom, element px), x: caret (element px).
+// below: everything under the line stays visible too (a heading's ::after underline lives there)
+const wipe = (k, x, below) => `polygon(-20px -20px, 120% -20px, 120% ${k.t}px, ${x}px ${k.t}px, ${x}px ${k.b}px, ` +
+  (below ? `120% ${k.b}px, 120% 400%, -20px 400%)` : `-20px ${k.b}px)`);
 
 // ---------- ink letters: one overlay letter per character, exactly where the browser laid out the real text ----------
-function inkify(el, sec) {
+function inkify(el, sec, byWord) { // byWord (MEDIUM): the letters of a word on one line share one span
   const out = [], rg = document.createRange(), sx = scrollX, sy = scrollY, tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let n; (n = tw.nextNode());) {
-    const cs = getComputedStyle(n.parentElement); let i = 0;
+    const cs = getComputedStyle(n.parentElement); let i = 0, prev = null;
     for (const ch of n.data) {
       if (ch.trim()) {
         rg.setStart(n, i); rg.setEnd(n, i + ch.length);
         const r = rg.getClientRects()[0];
-        if (r && r.width) out.push({ ch, cs, x: r.left + sx, y: r.top + sy, w: r.width, h: r.height });
+        if (r && r.width) {
+          if (byWord && prev && prev.end === i && Math.abs(prev.y - (r.top + sy)) < 1) { prev.ch += ch; prev.w = r.right + sx - prev.x; prev.end = i + ch.length; }
+          else out.push(prev = { ch, cs, x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, end: i + ch.length });
+        }
       }
       i += ch.length;
     }
@@ -462,11 +613,13 @@ function inkify(el, sec) {
   return out;
 }
 // one letter flows in on springs: rises, un-skews and (big text) un-blurs, overshooting a hair
-function pour1(o, big) {
-  o.s.style.visibility = 'visible';
-  const m = mo(o.s), em = o.h || 20;
-  m.y.from(em * (big ? .55 : .4)).to(0, INK); m.k.from(-14 * Math.max(.3, LQ)).to(0, INK); m.o.from(0).to(1, SNAPPY);
-  if (HEAVY && big && em > 18) m.b.from(em * .12).to(0, SNAPPY);
+function pour1(o, big) { // o.s: one span, or (MEDIUM / LOW headline) the letters of a word together
+  for (const s of [].concat(o.s)) {
+    s.style.visibility = 'visible';
+    const m = mo(s), em = o.h || 20;
+    m.y.from(em * (big ? .55 : .4)).to(0, INK); m.k.from(-14 * Math.max(.3, LQ)).to(0, INK); m.o.from(0).to(1, SNAPPY);
+    if (Q.blur && big && em > 18) m.b.from(em * .12).to(0, SNAPPY);
+  }
 }
 async function inked(c, t) { // overlay letters settled: the real text takes over, crisp
   if (!t.ink) return;
@@ -507,22 +660,23 @@ function stepCursor(c, dt, now, mx, my) {
   c.tag.style.transform = `translate(${ox}px,${oy}px) rotate(${clamp(-ox * .7, -18, 18)}deg) scale(${Math.max(0, 1 - c.drop.x * 1.4)})`;
   if (TRAILS) {
     const tr = c.trail, p = tr[tr.length - 1];
-    if (!p || hyp(p.x - c.x, p.y - c.y) > .7) tr.push({ x: c.x, y: c.y, t: now });
-    while (tr.length && now - tr[0].t > 200) tr.shift();
+    if (trailMs > 1 && (!p || hyp(p.x - c.x, p.y - c.y) > .7)) tr.push({ x: c.x, y: c.y, t: now });
+    while (tr.length && now - tr[0].t > trailMs) tr.shift();
   }
-  if (sp > 500 && bg) bg.stir(c.x - scrollX, c.y - scrollY, c.vx, c.vy, dt * .25); // the swarm stirs the background
+  if (sp > 500 && bg) bg.stir(c.x - V.x, c.y - V.y, c.vx, c.vy, dt * .25); // the swarm stirs the background
   if (c.dying && c.fade.x < .03) { c.el.remove(); curs.delete(c); }
 }
 
 function swarmFrame(dt, now) {
+  const ease = 1 - Math.exp(-dt * 6); gooK += ((GOO ? 1 : 0) - gooK) * ease; trailMs += (Q.trail - trailMs) * ease; // ~0.5 s fade after a step down
   for (const s of sections) if (s.started) {
     sub(dt, h => s.rate.step(h));
     if (!s.done) s.clock += dt * 1000 * s.rate.x;
     if (s.school) sub(dt * s.rate.x, h => { s.school.x.step(h); s.school.y.step(h); });
   }
-  if (Math.abs(scrollV) > 2600) { wasFast = true; sections.forEach(s => s.started && !s.done && inView(s) && hurry(s)); } // fast scroll: fast-forward
+  if (Math.abs(scrollV) > 2600) { wasFast = true; sections.forEach(s => s.started && !s.done && s.vis && hurry(s)); } // fast scroll: fast-forward (s.vis: from the observer, no layout read)
   else if (wasFast) { wasFast = false; sections.forEach(s => check(s)); }
-  const list = [...curs], mx = mouse.on ? mouse.x + scrollX : -1e5, my = mouse.y + scrollY;
+  const list = [...curs], mx = mouse.on ? mouse.x + V.x : -1e5, my = mouse.y + V.y;
   for (const c of list) c.fx = c.fy = 0;
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { // separation + (in a school) alignment
     const a = list[i], b = list[j], dx = b.x - a.x, dy = b.y - a.y, d = hyp(dx, dy);
@@ -546,13 +700,17 @@ function swarmFrame(dt, now) {
   }
   for (let i = rings.length; i--;) { const k = rings[i]; sub(dt, h => k.r.step(h)); if (k.r.x > k.to * .97 || k.r.rest) rings.splice(i, 1); }
   for (const w of waiters) { let ok; try { ok = w.ok(); } catch { ok = true; } if (ok) { waiters.delete(w); w.res(); } }
-  drawFx();
-  if (html.classList.contains('cb-done') && !curs.size && !goo.length && !rings.length) { fx.remove(); later(1500, () => layer.remove()); return false; }
+  swarmOn = curs.size > 0 || goo.length > 0 || rings.length > 0 || waiters.size > 0 || sections.some(s => s.started && !s.done);
+  if (swarmOn || fxDirty) drawFx(); // one more draw after the last thing leaves clears the canvas
+  fxDirty = swarmOn;
+  if (html.classList.contains('cb-done') && !swarmOn) { fx.remove(); later(1500, () => layer.remove()); loop.delete(swarmFrame); }
+  return swarmOn; // between sections nothing moves: the loop sleeps
 }
 
 // ---------- one canvas for all of it: ribbon trails, goo, liquid ripples, pen tips ----------
 let fx, fg, dpr = 1;
-function fxSize() { dpr = Math.min(devicePixelRatio || 1, HEAVY ? 2 : 1); fx.width = html.clientWidth * dpr; fx.height = html.clientHeight * dpr; } // viewport without the scrollbar = the fixed canvas's CSS box
+function fxSize() { dpr = Math.min(devicePixelRatio || 1, Q.dpr) * Q.trailRes; fx.width = html.clientWidth * dpr; fx.height = html.clientHeight * dpr; } // viewport without the scrollbar = the fixed canvas's CSS box
+onTier.push(() => { if (fx) fxSize(); });
 function ribbon(g, pts, rgbS, W) { // tapered: nothing at the tail, W wide at the cursor
   const n = pts.length, L = [], R = [];
   for (let i = 0; i < n; i++) {
@@ -584,13 +742,13 @@ function bridge(g, a, b) { // liquid neck between two nearby circles (a is the b
   g.bezierCurveTo(h4[0], h4[1], h2[0], h2[1], p2[0], p2[1]); g.closePath(); g.fill();
 }
 function drawFx() {
-  const g = fg, sx = scrollX, sy = scrollY;
-  g.setTransform(dpr, 0, 0, dpr, -sx * dpr, -sy * dpr); g.clearRect(sx, sy, innerWidth, innerHeight); // draw in page coordinates
+  const g = fg, sx = V.x, sy = V.y;
+  g.setTransform(dpr, 0, 0, dpr, -sx * dpr, -sy * dpr); g.clearRect(sx, sy, V.w, V.h); // draw in page coordinates
   if (TRAILS) for (const c of curs) if (c.trail.length > 2 && c.drop.x < .5) ribbon(g, c.trail, c.rgb, 3.4 * (1 - c.drop.x * 2));
   const ds = [];
-  if (LQ) {
-    for (const c of curs) { const r = 7 * c.drop.x * c.fade.x; if (r > .4) ds.push({ x: c.x, y: c.y, r, rgb: c.rgb, q: 0 }); }
-    for (const d of goo) { const r = d.rs ? d.rs.x : d.r; if (r > .3) ds.push({ x: d.x, y: d.y, r, rgb: d.rgb, q: d.q ? d.q.x : 0 }); }
+  if (gooK > .01) { // after a step down the goo shrinks away over ~0.5 s
+    for (const c of curs) { const r = 7 * c.drop.x * c.fade.x * gooK; if (r > .4) ds.push({ x: c.x, y: c.y, r, rgb: c.rgb, q: 0 }); }
+    for (const d of goo) { const r = (d.rs ? d.rs.x : d.r) * gooK; if (r > .3) ds.push({ x: d.x, y: d.y, r, rgb: d.rgb, q: d.q ? d.q.x : 0 }); }
   }
   for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length; j++) { const a = ds[i], b = ds[j]; a.r >= b.r ? bridge(g, a, b) : bridge(g, b, a); }
   for (const d of ds) { g.fillStyle = `rgb(${d.rgb})`; g.beginPath(); g.ellipse(d.x, d.y, d.r * (1 + d.q), d.r * (1 - d.q), 0, 0, 6.2832); g.fill(); }
@@ -599,8 +757,10 @@ function drawFx() {
   for (const k of rings) { // click ripple: a wobbling ring that thins out as it spreads
     const a = clamp(1 - (k.r.x - 3) / (k.to - 3), 0, 1); if (a < .02) continue;
     g.strokeStyle = `rgba(${k.rgb},${(a * .9).toFixed(3)})`; g.lineWidth = .6 + a * 1.8; g.beginPath();
-    for (let i = 0; i <= 32; i++) {
-      const t = i / 32 * 6.2832, rr = k.r.x * (1 + .09 * LQ * a * Math.sin(t * 5 + k.ph + k.r.x * .3));
+    const wob = GOO ? .09 * LQ : 0; // MEDIUM / LOW: plain rings
+    if (!wob) g.arc(k.x, k.y, k.r.x, 0, 6.2832);
+    else for (let i = 0; i <= 32; i++) {
+      const t = i / 32 * 6.2832, rr = k.r.x * (1 + wob * a * Math.sin(t * 5 + k.ph + k.r.x * .3));
       i ? g.lineTo(k.x + Math.cos(t) * rr, k.y + Math.sin(t) * rr) : g.moveTo(k.x + rr, k.y);
     }
     g.stroke();
@@ -683,9 +843,15 @@ function plan(sec) {
   sec.roots.forEach(r => walk(r, true));
   guideTasks(sec).forEach(t => jobs.push({ phase: 0, helper: true, tasks: [t] }));
   jobs.sort((a, b) => a.phase - b.phase);
-  // fit the cursor budget: drop helpers first, then merge neighbouring jobs (same kind preferred)
-  for (let i = jobs.length - 1; jobs.length > sec.cap && i >= 0; i--) if (jobs[i].helper) jobs.splice(i, 1);
-  while (jobs.length > sec.cap) {
+  jobs.forEach(j => j.tasks.forEach(t => { t.sec = sec; }));
+  sec.jobs = jobs;
+}
+function fit(sec) { // the tier's cursor budget and build time, taken when the section starts (a step down applies to later sections)
+  const jobs = sec.jobs, cap = Math.max(1, sec.hero ? Q.heroCursors : Q.sectionCursors);
+  sec.T = (sec.hero ? Q.heroTime : Q.sectionTime) * K;
+  // drop helpers first, then merge neighbouring jobs (same kind preferred)
+  for (let i = jobs.length - 1; jobs.length > cap && i >= 0; i--) if (jobs[i].helper) jobs.splice(i, 1);
+  while (jobs.length > cap) {
     let best = 0, score = Infinity;
     for (let i = 0; i < jobs.length - 1; i++) {
       const s = jobs[i].tasks.length + jobs[i + 1].tasks.length + (jobs[i].tasks[0].kind === jobs[i + 1].tasks[0].kind ? 0 : 50);
@@ -693,8 +859,6 @@ function plan(sec) {
     }
     jobs[best].tasks.push(...jobs.splice(best + 1, 1)[0].tasks);
   }
-  jobs.forEach(j => j.tasks.forEach(t => { t.sec = sec; }));
-  sec.jobs = jobs;
 }
 
 // ---------- sections: each builds when it scrolls into view ----------
@@ -704,16 +868,17 @@ function makeSections() {
   const kids = [...document.body.children].filter(e => !SKIP_TAGS.test(e.tagName) && e.dataset.build !== 'none');
   const h = Math.max(0, kids.findIndex(e => e.matches('header, .hero')));
   [kids.slice(0, h + 1), ...kids.slice(h + 1).map(e => [e])].forEach((roots, i) => sections.push({
-    roots, main: roots[roots.length - 1], hero: i === 0, rate: new Spring(1, SOFT), clock: 0, finale: [], started: false, done: false,
-    cap: Math.max(1, Math.round((i ? SECTION_CURSORS : HERO_CURSORS) / (MOBILE ? 3 : 1))),
-    T: (i ? SECTION_TIME : HERO_TIME) * K,
+    roots, main: roots[roots.length - 1], hero: i === 0, rate: new Spring(1, SOFT), clock: 0, finale: [], started: false, done: false, // budget + time: fit()
   }));
 }
 function schoolFor(sec) { // hero: the blob lands on the headline; later sections: the swarm swims in from the nearest side
   const vw = innerWidth, vh = innerHeight, rs = sec.jobs.map(j => (j.tasks[0].el || j.tasks[0].a).getBoundingClientRect()), n = rs.length || 1;
   const cx = clamp(rs.reduce((s, r) => s + r.left + r.width / 2, 0) / n, 80, vw - 80), cy = clamp(rs.reduce((s, r) => s + r.top + r.height / 2, 0) / n, 90, vh - 90);
   let from = { x: cx < vw / 2 ? -60 : vw + 60, y: cy + rnd(-60, 60) }, home = { x: cx, y: cy };
-  if (sec.hero) { const r = (sec.main.querySelector('h1') || sec.main).getBoundingClientRect(); from = home = { x: r.left + r.width / 2, y: clamp(r.top + r.height / 2, 120, vh - 120) }; }
+  if (sec.hero) { // goo: the blob lands on the headline; no goo: the school flies in from the top
+    const r = (sec.main.querySelector('h1') || sec.main).getBoundingClientRect();
+    home = { x: r.left + r.width / 2, y: clamp(r.top + r.height / 2, 120, vh - 120) }; from = GOO ? home : { x: home.x, y: -60 };
+  }
   const P = { k: 10, c: 6 };
   return { x: new Spring(from.x + scrollX, P).to(home.x + scrollX), y: new Spring(from.y + scrollY, P).to(home.y + scrollY), spin: Math.random() < .5 ? -1 : 1 };
 }
@@ -724,6 +889,7 @@ async function arrival(sec) { // a liquid blob drops onto the page; the swarm sp
   await wait(sec, 110 * K);
 }
 function startWave(sec) {
+  fit(sec); wake();
   sec.started = true; sec.clock = 0; sec.left = sec.jobs.length;
   sec.layer = mk('cb-sec', layer);
   sec.roots.forEach(r => { r.classList.contains('cb-t') || r.classList.add('cb-v'); r.querySelectorAll(':scope > .wrap').forEach(w => { w.cbBusy = true; }); });
@@ -731,7 +897,7 @@ function startWave(sec) {
   if (bg && !sec.hero) bg.wave(sec.main, 1); // its background flows in as the swarm arrives
   if (!sec.left) return completeSection(sec);
   sec.school = schoolFor(sec);
-  const A = sec.hero && LQ ? 450 * K : 0, win = [[0, .2], [.14, .42], [.32, .56]]; // peel-off windows per phase, as a share of the section time
+  const A = sec.hero && GOO ? 450 * K : 0, win = [[0, .2], [.14, .42], [.32, .56]]; // peel-off windows per phase, as a share of the section time
   [0, 1, 2].forEach(p => {
     const list = sec.jobs.filter(j => j.phase === p);
     list.forEach((j, i) => { j.at = A + (sec.T - A) * (win[p][0] + (win[p][1] - win[p][0]) * (list.length > 1 ? i / (list.length - 1) : 0)) + rnd(0, 80) * K; });
@@ -748,7 +914,7 @@ async function run(sec, job) {
     const budget = Math.max(sec.T - sec.clock - 300 * K, 600 * K) / job.tasks.length;
     for (const t of job.tasks) { c.fit = clamp(budget / (NOM[t.kind] * K), .45, 1.15); last = t.el || t.b || t.a; await TASK[t.kind](c, t); }
     job.done = true;
-    if (sec.hero && !job.helper && sec.left <= (MOBILE ? 3 : 5)) { sec.finale.push(c); c.mode = 'school'; c = null; } // the last few stay for the finale
+    if (sec.hero && LQ && !job.helper && sec.left <= (MOBILE ? 3 : 5)) { sec.finale.push(c); c.mode = 'school'; c = null; } // the last few stay for the finale (LOW: none, a quick build)
     else await bye(c, last);
   } catch (e) {
     if (e !== STOP) console.warn('cursor-build:', e);
@@ -789,7 +955,7 @@ async function finale(sec) { // the last cursors swirl into one blob that pulses
   fs.forEach(c => { c.mode = 'swirl'; c.swirl = spin * Math.max(.4, LQ); c.sp = { k: 34, c: 7 }; c.ax = cx; c.ay = cy; c.drop.to(1, SOFT); });
   await until(null, () => performance.now() - t0 > 1300 || fs.every(c => hyp(c.x - cx, c.y - cy) < 18));
   const b = { x: cx, y: cy, rs: new Spring(3, BOUNCY).to(8 + 2.6 * Math.sqrt(fs.length)), q: new Spring(0, BOUNCY), rgb: rgb(ACCENT) };
-  if (LQ) goo.push(b);
+  if (GOO) goo.push(b);
   fs.forEach(c => kill(c));
   await pause(300); b.rs.v += 120 * LQ; b.q.v += 3 * LQ; // one pulse
   await pause(450);
@@ -827,7 +993,7 @@ function pour(sec) { // everything not built yet flows into place; the cursors m
   todo.forEach(e => {
     const r = e.getBoundingClientRect(); if (r.bottom < 0 || r.top > vh) return;
     const m = mo(e), d = Math.min(250, i++ * 12);
-    m.y.snap(16); m.o.snap(0); if (HEAVY) m.b.snap(5);
+    m.y.snap(16); m.o.snap(0); if (Q.blur) m.b.snap(5);
     later(d, () => { m.y.to(0, SOFT); m.o.to(1, SNAPPY); m.b.to(0, SOFT); m.q.v += .6 * LQ; });
   });
   if (sec.layer) { [...sec.layer.children].forEach(e => e.matches('.cb-cur') || mo(e).o.to(0, SNAPPY)); later(900, () => sec.layer.remove()); }
@@ -842,6 +1008,7 @@ function allDone() {
 }
 const inView = sec => { const r = sec.main.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
 function check(sec, e) {
+  if (e) sec.vis = e.isIntersecting;
   if (sec.done) return;
   const r = e ? e.boundingClientRect : sec.main.getBoundingClientRect(), vh = innerHeight;
   if (r.bottom <= 0 || (sec.started && r.top >= vh)) return finishSection(sec); // off screen: finish unseen
@@ -875,7 +1042,12 @@ function boot() {
   io = new IntersectionObserver(es => es.forEach(e => guard(() => check(e.target.cbSec, e))), { threshold: Array.from({ length: 21 }, (_, i) => i / 20) });
   sections.forEach(s => { s.main.cbSec = s; io.observe(s.main); });
   every(swarmFrame).vital = true;
-  later(START_DELAY, () => guard(() => { ready = true; sections.forEach(s => check(s)); }));
+  const t0 = performance.now(), show = () => { // the tier is final: start after what is left of its start delay
+    watchFrom = performance.now() + 1000; loadLenis();
+    later(Math.max(0, Q.startDelay - (performance.now() - t0)), () => guard(() => { ready = true; sections.forEach(s => check(s)); }));
+  };
+  if (forced || tier === 'low') return show(); // nothing to measure
+  bench().then(fps => guard(() => { if (window.cbDebug) window.cbDebug.bench = fps; setTier(lower(pickTier({ ...FACTS, fps }), tier), false); show(); }));
 }
 
 // ---------- cursor icons: [svg, hotspot x, hotspot y] in a 24px box ----------
@@ -928,27 +1100,34 @@ const TASK = {
   async type(c, t) {
     const { sec } = c, el = t.el;
     look(c, 'ibeam', `<${el.tagName.toLowerCase()}>`);
-    let L, items;
+    let L, items, clip = null;
     if (t.letters) { // the hero headline is already split into letters
       const rs = t.letters.map(l => l.getBoundingClientRect());
       L = { l: rs[0].left, r: rs[rs.length - 1].right, t: Math.min(...rs.map(r => r.top)), b: Math.max(...rs.map(r => r.bottom)) };
       items = t.letters.map((s, i) => ({ s, x: rs[i].left + scrollX, h: rs[i].height }));
+      if (Q.text !== 'letters') items = [{ s: t.letters, x: items[0].x, h: items[0].h }]; // the whole word at once
     } else {
       const lines = lineBoxes(el);
       if (lines.length !== 1) return TASK.lines(c, t);
-      L = lines[0]; items = t.ink = inkify(el, sec);
+      L = lines[0];
+      if (Q.text === 'wipe') { const E = el.getBoundingClientRect(); clip = { t: L.t - E.top - 3, b: L.b - E.top + 3, dx: L.l - E.left }; items = []; }
+      else items = t.ink = inkify(el, sec, Q.text === 'words');
     }
+    const chars = t.letters ? t.letters.length : el.textContent.trim().length; // same typing speed on every tier
     const sx = scrollX, sy = scrollY, y = (L.t + L.b) / 2 + sy, x0 = L.l + sx, x1 = L.r + sx;
     await goTo(c, { x: x0, y });
     await click(c);
     const caret = mk('cb-caret', sec.layer, { left: x0 + 'px', top: L.t + sy + 'px', height: L.b - L.t + 'px' });
     caret.style.setProperty('--c', c.color);
     let next = 0; c.sp = FOLLOW;
-    await drive(c, clamp(items.length * 55, 260, 950), u => {
+    if (clip) el.classList.add('cb-v');
+    await drive(c, clamp(chars * 55, 260, 950), u => {
       const x = x0 + (x1 - x0) * u; c.ax = x + 2; c.ay = y;
       caret.style.transform = `translateX(${(x - x0).toFixed(1)}px)`;
+      if (clip) el.style.clipPath = wipe(clip, (x - x0 + clip.dx).toFixed(1), true);
       while (next < items.length && items[next].x <= x) pour1(items[next++], true);
     });
+    if (clip) el.style.clipPath = '';
     while (next < items.length) pour1(items[next++], true);
     caret.classList.add('blink');
     await wait(sec, c.d(300));
@@ -960,25 +1139,32 @@ const TASK = {
   async lines(c, t) {
     const { sec } = c, el = t.el;
     look(c, 'ibeam', `<${el.tagName.toLowerCase()}>`);
-    const ink = t.ink = inkify(el, sec), rows = [];
-    if (!ink.length) return;
-    ink.forEach(o => { // group letters into lines
+    const wiping = Q.text === 'wipe', ink = wiping ? [] : (t.ink = inkify(el, sec, Q.text === 'words'));
+    let rows = [];
+    if (wiping) { // LOW: the real text's line boxes, in page px (for the cursor) and element px (for the clip)
+      const E = el.getBoundingClientRect();
+      rows = lineBoxes(el).map(b => ({ y: b.t + scrollY, h: b.b - b.t, l: b.l + scrollX, r: b.r + scrollX, t: b.t - E.top - 2, b: b.b - E.top + 2, ox: E.left + scrollX }));
+    } else ink.forEach(o => { // group letters into lines
       const r = rows[rows.length - 1];
       if (r && Math.abs(r.y - o.y) < o.h * .5) r.r = Math.max(r.r, o.x + o.w);
       else rows.push({ y: o.y, h: o.h, l: o.x, r: o.x + o.w });
       o.row = rows.length - 1;
     });
-    const total = rows.reduce((s, r) => s + r.r - r.l, 0) || 1, big = parseFloat(ink[0].cs.fontSize) >= 20;
+    if (!rows.length) return;
+    const total = rows.reduce((s, r) => s + r.r - r.l, 0) || 1, big = !wiping && parseFloat(ink[0].cs.fontSize) >= 20;
     await goTo(c, { x: rows[0].l, y: rows[0].y + rows[0].h / 2 });
     await click(c);
     let next = 0; c.sp = FOLLOW;
+    if (wiping) el.classList.add('cb-v');
     await drive(c, clamp(rows.length * 260, 320, 1300), u => {
       let d = clamp(u, 0, 1) * total, k = 0;
       while (k < rows.length - 1 && d > rows[k].r - rows[k].l) { d -= rows[k].r - rows[k].l; k++; }
       const R = rows[k], x = R.l + Math.min(d, R.r - R.l);
       c.ax = x; c.ay = R.y + R.h / 2;
+      if (wiping) el.style.clipPath = wipe(R, (x - R.ox).toFixed(1), false);
       while (next < ink.length && (ink[next].row < k || (ink[next].row === k && ink[next].x <= x))) pour1(ink[next++], big);
     });
+    if (wiping) el.style.clipPath = '';
     while (next < ink.length) pour1(ink[next++], big);
     await inked(c, t);
   },
@@ -993,13 +1179,14 @@ const TASK = {
     sel.style.setProperty('--c', c.color);
     const [f, x1, x2, y1, y2, , k2, k3, k4] = ['f', 'x', 'x', 'y', 'y', 'k', 'k', 'k', 'k'].map(k => mk(k, sel)), lbl = mk('l', sel);
     el.classList.add('cb-v'); el.cbBusy = true;
-    if (el.matches('img, video, picture, canvas, iframe')) { const m = mo(el); m.s.from(1.08).to(1, SETTLE); if (HEAVY) m.b.from(10).to(0, SETTLE); } // zoomed + blurred → sharp
+    if (el.matches('img, video, picture, canvas, iframe')) { const m = mo(el); m.s.from(1.08).to(1, SETTLE); if (Q.blur) m.b.from(10).to(0, SETTLE); } // zoomed + blurred → sharp
     c.sp = FOLLOW;
     await drive(c, 720, u => {
       c.ax = R.x + w * u; c.ay = R.y + h * u;
       const ex = clamp(c.x - R.x, 0, w * 1.06), ey = clamp(c.y - R.y, 0, h * 1.06); // the box follows the real (springy) cursor
-      x1.style.width = x2.style.width = ex + 'px'; y1.style.height = y2.style.height = ey + 'px';
-      x2.style.transform = `translateY(${ey}px)`; y2.style.transform = `translateX(${ex}px)`;
+      const kx = (ex / w).toFixed(4), ky = (ey / h).toFixed(4); // the frame lines scale: transforms only, no layout
+      x1.style.transform = `scaleX(${kx})`; x2.style.transform = `translateY(${ey}px) scaleX(${kx})`;
+      y1.style.transform = `scaleY(${ky})`; y2.style.transform = `translateX(${ex}px) scaleY(${ky})`;
       k2.style.transform = `translateX(${ex}px)`; k3.style.transform = `translateY(${ey}px)`; k4.style.transform = lbl.style.transform = `translate(${ex}px,${ey}px)`;
       lbl.textContent = `${Math.round(ex)} × ${Math.round(ey)}`;
       el.style.clipPath = f.style.clipPath = blob(0, 0, hyp(ex, ey) * 1.08 + 4, sec.clock * .008, .07 * LQ * (1 - clamp(u, 0, 1) * .7));
@@ -1113,9 +1300,14 @@ const TASK = {
     await goTo(c, { x: R.x + 12, y: yA });
     await press(c);
     el.classList.add('cb-v'); c.sp = FOLLOW;
-    await drive(c, R.h > 200 ? 950 : 700, u => {
+    const ms = R.h > 200 ? 950 : 700;
+    if (!GOO) { // MEDIUM / LOW: big areas fade in on the compositor instead of repainting a moving clip every frame
+      const m = mo(el); el.style.willChange = 'opacity'; m.o.from(0).to(1, timed(c.d(ms)));
+      later(c.d(ms) + 600, () => { el.style.willChange = ''; });
+    }
+    await drive(c, ms, u => {
       c.ax = R.x + 12 + (R.w - 24) * u; c.ay = yA + (yB - yA) * u + Math.sin(u * Math.PI * 2) * Math.min(40, h * .15);
-      el.style.clipPath = blob(12, yA - R.y, 30 + (diag + 40) * clamp(u, 0, 1.05), sec.clock * .006, .1 * LQ * (1 - clamp(u, 0, 1) * .5));
+      if (GOO) el.style.clipPath = blob(12, yA - R.y, 30 + (diag + 40) * clamp(u, 0, 1.05), sec.clock * .006, .1 * LQ * (1 - clamp(u, 0, 1) * .5));
     });
     el.style.clipPath = '';
     await release(c);
