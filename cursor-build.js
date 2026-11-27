@@ -818,7 +818,7 @@ function guideTasks(sec) { // design-tool helpers: guide lines + spacing marks
 }
 function plan(sec) {
   const jobs = [], add = (kind, el, x) => jobs.push({ phase: PHASE[kind], tasks: [{ kind, el, ...x }] });
-  const walk = (el, top) => {
+  const walk = (el, top, box) => { // box: the card this element sits in
     if (SKIP_TAGS.test(el.tagName)) return;
     const r = el.getBoundingClientRect();
     if (r.width * r.height < 1 || getComputedStyle(el).opacity === '0') return; // nothing to see: shows with its section
@@ -827,18 +827,18 @@ function plan(sec) {
     if (!kind && top && hasPaint(el)) kind = 'paint';
     kind = kind || (RULES.find(([s]) => el.matches(s)) || [])[1];
     if (kind === 'type' && el.querySelector('.ch')) { // split headline: one cursor per word
-      words(el).forEach(w => { w.forEach(l => l.classList.add('cb-t')); add('type', el, { letters: w }); });
+      words(el).forEach(w => { w.forEach(l => l.classList.add('cb-t')); add('type', el, { letters: w, box }); });
       return;
     }
     if (kind) {
-      el.classList.add('cb-t'); add(kind, el);
+      el.classList.add('cb-t'); add(kind, el, { box });
       const j = jobs[jobs.length - 1];
       if (kind === 'box' && !el.matches('.card')) j.phase = 1;   // images are content
       if (kind === 'trace' && r.width < 100) j.phase = 2;         // small icons are details
-      if (kind === 'type' && getComputedStyle(el, '::after').content !== 'none') add('line', el); // underline
+      if (kind === 'type' && getComputedStyle(el, '::after').content !== 'none') add('line', el, { box }); // underline
       if (LEAF.has(kind) || (kind === 'paint' && hasText(el))) return;
     }
-    [...el.children].forEach(ch => walk(ch, false));
+    [...el.children].forEach(ch => walk(ch, false, kind === 'box' ? el : box));
   };
   sec.roots.forEach(r => walk(r, true));
   guideTasks(sec).forEach(t => jobs.push({ phase: 0, helper: true, tasks: [t] }));
@@ -912,7 +912,10 @@ async function run(sec, job) {
     c = cursor(sec, job.helper ? GUIDE : pick(COLORS));
     await until(sec, () => sec.clock >= job.at); // swim with the school until it is this cursor's turn
     const budget = Math.max(sec.T - sec.clock - 300 * K, 600 * K) / job.tasks.length;
-    for (const t of job.tasks) { c.fit = clamp(budget / (NOM[t.kind] * K), .45, 1.15); last = t.el || t.b || t.a; await TASK[t.kind](c, t); }
+    for (const t of job.tasks) {
+      if (t.box) await until(sec, () => t.box.classList.contains('cb-v') && !t.box.cbBusy); // a card's content waits until the card is drawn
+      c.fit = clamp(budget / (NOM[t.kind] * K), .45, 1.15); last = t.el || t.b || t.a; await TASK[t.kind](c, t);
+    }
     job.done = true;
     if (sec.hero && LQ && !job.helper && sec.left <= (MOBILE ? 3 : 5)) { sec.finale.push(c); c.mode = 'school'; c = null; } // the last few stay for the finale (LOW: none, a quick build)
     else await bye(c, last);
