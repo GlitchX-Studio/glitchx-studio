@@ -429,7 +429,8 @@ if (HOVER && dot && glow) {
   });
 }
 
-// hovers: magnetic jelly buttons, springy card tilt, elastic tags, liquid ripple on images
+// hovers, one per kind of thing (LOW: the page's own CSS versions): magnetic jelly buttons, screenshots you scrub
+// through, service titles that glide, contact rows whose name leans toward a swinging arrow
 if (HOVER) {
   const spring = el => Q.hovers === 'spring' && idle(el); // 'css' (LOW): the page's own CSS hovers take over
   $$('.btn').forEach(b => {
@@ -441,22 +442,25 @@ if (HOVER) {
     });
     b.addEventListener('pointerleave', () => { if (!b.cbm || b.cbBusy) return; const m = mo(b); m.x.to(0, BOUNCY); m.y.to(0, BOUNCY); m.q.v -= 1.8 * LQ; });
   });
-  $$('.card').forEach(c => {
-    c.addEventListener('pointermove', e => {
-      if (!spring(c)) return;
-      const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5, m = mo(c);
-      m.rx.to(-y * 10, SNAPPY); m.ry.to(x * 10, SNAPPY); m.y.to(-4, SNAPPY);
+  $$('.shot').forEach(f => { // the mouse's height in the frame picks the spot of the page shown; a soft spring glides there
+    const img = f.querySelector('.view img'), view = img && img.parentElement;
+    if (!img) return;
+    f.addEventListener('pointermove', e => {
+      if (!spring(f)) return;
+      const r = view.getBoundingClientRect(), u = clamp((e.clientY - r.top) / r.height * 1.2 - .1, 0, 1);
+      mo(img).y.to(-u * Math.max(0, img.offsetHeight - r.height), SOFT);
     });
-    c.addEventListener('pointerleave', () => { if (!c.cbm || c.cbBusy) return; const m = mo(c); m.rx.to(0, BOUNCY); m.ry.to(0, BOUNCY); m.y.to(0, BOUNCY); });
+    f.addEventListener('pointerleave', () => { if (img.cbm) mo(img).y.to(0, SOFT); });
   });
-  $$('.tags > *').forEach(t => {
-    t.addEventListener('pointerenter', () => { if (!spring(t)) return; const m = mo(t); m.y.to(-4, BOUNCY); m.s.to(1.08, BOUNCY); m.q.v += 2 * LQ; });
-    t.addEventListener('pointerleave', () => { if (!t.cbm || t.cbBusy) return; const m = mo(t); m.y.to(0, BOUNCY); m.s.to(1, BOUNCY); });
+  $$('.svc').forEach(row => {
+    const h = row.querySelector('h3'); if (!h) return;
+    row.addEventListener('pointerenter', () => { if (!spring(h)) return; const m = mo(h); m.x.to(14, BOUNCY); m.k.v -= 30 * LQ; });
+    row.addEventListener('pointerleave', () => { if (h.cbm && !h.cbBusy) mo(h).x.to(0, BOUNCY); });
   });
-  $$('.project img').forEach(img => {
-    img.addEventListener('pointerenter', () => { if (!spring(img)) return; mo(img).s.to(1.06, SOFT); distort(img, 16); }); // distort: HIGH only
-    img.addEventListener('pointermove', e => { const v = hyp(e.movementX, e.movementY); if (v > 8 && spring(img)) distort(img, Math.min(22, v * .8)); });
-    img.addEventListener('pointerleave', () => { if (img.cbm && !img.cbBusy) mo(img).s.to(1, SOFT); });
+  $$('.reach .row').forEach(row => {
+    const b = row.querySelector('b'), a = row.querySelector('.arr'); if (!b || !a) return;
+    row.addEventListener('pointerenter', () => { if (!spring(row)) return; mo(b).x.to(18, SNAPPY); mo(a).r.to(45, BOUNCY); });
+    row.addEventListener('pointerleave', () => { if (b.cbm) mo(b).x.to(0, BOUNCY); if (a.cbm) mo(a).r.to(0, BOUNCY); });
   });
 }
 
@@ -1047,7 +1051,8 @@ function boot() {
   every(swarmFrame).vital = true;
   const t0 = performance.now(), show = () => { // the tier is final: start after what is left of its start delay
     watchFrom = performance.now() + 1000; loadLenis();
-    later(Math.max(0, Q.startDelay - (performance.now() - t0)), () => guard(() => { ready = true; sections.forEach(s => check(s)); }));
+    const fonts = document.fonts ? Promise.race([document.fonts.ready, pause(2500)]) : Promise.resolve(); // ink letters are placed on the final font's layout
+    fonts.then(() => later(Math.max(0, Q.startDelay - (performance.now() - t0)), () => guard(() => { ready = true; sections.forEach(s => check(s)); })));
   };
   if (forced || tier === 'low') return show(); // nothing to measure
   bench().then(fps => guard(() => { if (window.cbDebug) window.cbDebug.bench = fps; setTier(lower(pickTier({ ...FACTS, fps }), tier), false); show(); }));

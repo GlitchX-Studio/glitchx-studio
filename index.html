@@ -8,53 +8,247 @@
 <meta property="og:title" content="GlitchX Studio — Web Development">
 <meta property="og:description" content="Mobile-friendly websites, backend, login and payment integration. Lahore, Pakistan.">
 <meta property="og:image" content="img/banner.jpg">
-<link rel="icon" href="img/logo.png">
+<meta name="theme-color" content="#070b12">
+<link rel="icon" href="img/favicon-64.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400..700&display=swap">
 <!-- cursor-build: fake cursors build the page (delete these 3 lines to switch it off) -->
 <link rel="stylesheet" href="cursor-build.css">
 <script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("cb");window.cbFail=setTimeout(function(){document.documentElement.classList.add("cb-done")},4000)}</script>
 <script src="cursor-build.js" defer onerror="document.documentElement.classList.add('cb-done')"></script>
 <style>
-:root{--bg:#070b12;--card:#0f1622;--line:#1c2a3b;--text:#e6edf5;--muted:#8ea0b5;--accent:#3cc8f0;--accent2:#9fe8ff}
+/* ===== design system: a live design canvas. One accent (the logo's cyan), hairlines + crop marks, mono labels ===== */
+:root{
+  --bg:#070b12;--panel:#0a1019;--line:#e6edf51c;--line2:#e6edf538;--grid:#e6edf50a;
+  --text:#e6edf5;--silver:#c5d0dc;--muted:#8ea0b5;--dim:#8b9db3;--accent:#3cc8f0;--accent2:#9fe8ff;--glitch:#ff5ac8;--ink:#04121a;
+  --sans:"Archivo",system-ui,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  /* one spacing scale, one type scale */
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--s8:72px;--s9:112px;
+  --t-s:12px;--t-m:15px;--t-b:17px;--t-l:clamp(18px,1.6vw,22px);--t-xl:clamp(24px,2.6vw,36px);--t-2xl:clamp(40px,6.2vw,88px);--t-3xl:clamp(58px,12vw,180px);
+  --gut:24px;--max:1240px;--cols:12;
+}
 *{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--text);font:16px/1.6 system-ui,"Segoe UI",sans-serif}
-a{color:var(--accent)}
-.wrap{max-width:1000px;margin:auto;padding:0 16px}
-nav{position:sticky;top:0;background:#070b12e6;backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:9}
-nav .wrap{display:flex;align-items:center;gap:16px;height:60px}
-nav img{width:36px}
-nav b{flex:1}
-nav .links a{color:var(--muted);text-decoration:none;margin-inline-start:14px;font-size:14px}
-.hero{background:linear-gradient(#070b12aa,var(--bg)),url(img/banner.jpg) center/cover;text-align:center;padding:90px 0 70px}
-.hero img{width:150px;filter:drop-shadow(0 0 30px #3cc8f055)}
-h1{font-size:clamp(30px,6vw,52px);margin-top:16px}
-h1 span{color:var(--accent)}
-.hero p{color:var(--muted);max-width:600px;margin:10px auto 26px}
-.btn{display:inline-block;padding:12px 22px;border-radius:8px;background:var(--accent);color:#04121a;font-weight:600;text-decoration:none;margin:4px}
-.btn.ghost{background:none;color:var(--accent);border:1px solid var(--accent)}
-section{padding:60px 0}
-h2{font-size:28px;margin-bottom:24px}
-h2::after{content:"";display:block;width:50px;height:3px;background:var(--accent);margin-top:8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
-.card h3{color:var(--accent2);font-size:18px;margin-bottom:6px}
-.card p{color:var(--muted);font-size:15px}
-.stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:20px}
-.stats .card{flex:1;min-width:140px;text-align:center}
-.stats b{font-size:30px;color:var(--accent)}
-.tags{display:flex;flex-wrap:wrap;gap:8px}
-.tags span{border:1px solid var(--line);background:var(--card);padding:6px 12px;border-radius:20px;font-size:14px}
-.project img{width:100%;border-radius:8px;margin-bottom:12px;aspect-ratio:16/9;object-fit:cover;background:var(--line)}
-.contact a{display:block;text-decoration:none}
-footer{border-top:1px solid var(--line);text-align:center;color:var(--muted);padding:24px;font-size:14px}
-@media(max-width:640px){nav .links{display:none}}
+html{background:var(--bg)}
+body{background:var(--bg);color:var(--text);font:400 var(--t-b)/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}
+::selection{background:var(--accent);color:var(--ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.wrap{max-width:var(--max);margin:auto;padding:0 var(--gut)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the canvas: column guides under everything, grain over everything */
+body::before{content:"";position:fixed;top:0;bottom:0;left:50%;width:min(calc(var(--max) - 2*var(--gut)),calc(100% - 2*var(--gut)));transform:translateX(-50%);
+  background:repeating-linear-gradient(90deg,var(--grid) 0 1px,transparent 1px calc((100% + var(--gut))/var(--cols)));border-right:1px solid var(--grid);pointer-events:none;visibility:visible}
+body::after{content:"";position:fixed;inset:0;z-index:40;pointer-events:none;visibility:visible;opacity:.06;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* labels: index numbers, file names, element tags */
+.tag{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);align-items:baseline;font:500 var(--t-s)/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.ix{color:var(--accent);font-family:var(--mono);font-weight:500}
+.arr{font-family:var(--mono);font-weight:400;display:inline-block;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+section{padding-top:clamp(88px,12vw,168px)}
+h2{position:relative;font:800 var(--t-2xl)/.95 var(--sans);font-stretch:118%;letter-spacing:-.03em;margin:var(--s4) 0 clamp(32px,5vw,64px);padding-bottom:var(--s5)}
+h2::after{content:"";position:absolute;left:0;bottom:0;width:100%;height:1px;background:linear-gradient(90deg,var(--accent) 0 64px,var(--line2) 64px)} /* the pen draws this rule */
+h3{font:700 var(--t-xl)/1.05 var(--sans);font-stretch:110%;letter-spacing:-.015em}
+/* corner crop marks instead of full borders */
+.crop{--cm:var(--line2);--cl:12px;background:
+  linear-gradient(var(--cm) 0 0) 0 0/var(--cl) 1px,linear-gradient(var(--cm) 0 0) 0 0/1px var(--cl),
+  linear-gradient(var(--cm) 0 0) 100% 0/var(--cl) 1px,linear-gradient(var(--cm) 0 0) 100% 0/1px var(--cl),
+  linear-gradient(var(--cm) 0 0) 0 100%/var(--cl) 1px,linear-gradient(var(--cm) 0 0) 0 100%/1px var(--cl),
+  linear-gradient(var(--cm) 0 0) 100% 100%/var(--cl) 1px,linear-gradient(var(--cm) 0 0) 100% 100%/1px var(--cl);background-repeat:no-repeat}
+/* hairline that catches a soft light where the mouse is (not on LOW) */
+.glow-edge{position:relative}
+.glow-edge::after{content:"";position:absolute;inset:0;z-index:3;padding:1px;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .4s;
+  background:radial-gradient(280px circle at var(--x,50%) var(--y,0%),var(--accent),transparent 70%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.glow-edge:hover::after{opacity:.85}
+
+/* buttons: sharp, one accent fill, mono arrow; the liquid fill + magnetic jelly are the motion */
+.btn{display:inline-flex;align-items:center;gap:var(--s4);height:52px;padding:0 var(--s5);border-radius:2px;background:var(--accent);color:var(--ink);font:600 var(--t-m)/1 var(--sans);letter-spacing:.01em;text-decoration:none;position:relative;overflow:hidden;isolation:isolate;transition:color .3s}
+.btn.ghost{background:none;color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.btn:focus-visible{outline-color:var(--accent2)}
+/* text links: mono, an underline that draws, a 300 ms RGB split */
+.lnk{font:500 13px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;text-decoration:none;color:var(--text);padding:var(--s2) 0;display:inline-flex;gap:var(--s2);background:linear-gradient(var(--accent) 0 0) 0 100%/0 1px no-repeat;transition:background-size .45s cubic-bezier(.6,0,.2,1),color .3s}
+.lnk:hover,.lnk:focus-visible{background-size:100% 1px;color:var(--accent2)}
+.lnk:hover .arr,.lnk:focus-visible .arr{transform:translate(2px,-2px)}
+/* chips: mono, square, quiet */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips span{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--silver);padding:7px 9px;box-shadow:inset 0 0 0 1px var(--line2);border-radius:2px}
+
+/* ===== nav ===== */
+nav{position:sticky;top:0;z-index:9;background:#070b12e6;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:var(--s3);height:60px}
+nav img{width:32px;height:32px}
+nav b{flex:1;font:800 15px/1 var(--sans);font-stretch:118%;letter-spacing:-.01em}
+nav .links{display:flex;gap:var(--s5)}
+nav .links a{position:relative;padding:var(--s2) 0;font:500 var(--t-s)/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-decoration:none;transition:color .3s}
+nav .links i{font-style:normal;color:var(--accent);margin-right:6px}
+
+/* ===== hero ===== */
+.hero{position:relative;overflow:hidden;padding:clamp(48px,8vw,112px) 0 clamp(40px,6vw,80px)}
+.hero .wrap{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));column-gap:var(--gut);align-items:end}
+.hero .tag{grid-column:1/-1}
+.hero h1{grid-column:1/span 9;grid-row:2;font:850 var(--t-3xl)/.84 var(--sans);font-stretch:112%;letter-spacing:-.04em;margin:var(--s6) 0 var(--s6);white-space:nowrap}
+.hero h1>span:not(.ch){color:var(--accent)} /* the X, as in the logo */
+.hero h1>span:not(.ch)::after{content:"\A";white-space:pre} /* always GlitchX / Studio: the letter spans could otherwise wrap mid-word */
+.blobwrap{grid-column:10/-1;grid-row:2;justify-self:end;align-self:center;position:relative;display:block;width:clamp(150px,17vw,240px)}
+.blobwrap img{display:block;width:100%;height:auto;filter:drop-shadow(0 0 30px #3cc8f040)}
+.lede{grid-column:1/span 6;grid-row:3;font-size:var(--t-l);line-height:1.5;color:var(--silver);max-width:38ch}
+.cta{grid-column:1/span 8;grid-row:4;display:flex;flex-wrap:wrap;gap:var(--s3);margin-top:var(--s6)}
+.scroll{grid-column:9/-1;grid-row:4;justify-self:end;text-decoration:none;font:500 var(--t-s)/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:var(--s2) 0;transition:color .3s}
+.scroll .arr{color:var(--accent);margin-right:var(--s2)}
+.scroll:hover,.scroll:focus-visible{color:var(--text)}
+
+/* ===== work: the websites are the star ===== */
+.work{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:var(--s7) var(--gut)}
+.proj{grid-column:1/-1;display:grid;grid-template-columns:subgrid;row-gap:var(--s5);align-items:start}
+.shot{grid-column:1/span 8;position:relative;border-radius:2px;background:var(--panel);box-shadow:0 0 0 1px var(--line2)}
+.shot .bar{display:flex;align-items:center;gap:var(--s3);height:36px;padding:0 var(--s4);border-bottom:1px solid var(--line);font:500 var(--t-s)/1 var(--mono);color:var(--dim)}
+.shot .bar a{text-decoration:none;color:inherit;transition:color .3s}
+.shot .bar a::after{content:"";position:absolute;inset:0;z-index:2} /* the whole frame opens the live site */
+.shot .bar i{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.shot .bar em{margin-left:auto;font-style:normal;text-transform:uppercase;letter-spacing:.08em;color:var(--accent)}
+.shot:hover .bar a,.shot:focus-within .bar a{color:var(--text)}
+.view{position:relative;aspect-ratio:16/10;overflow:hidden;container-type:size}
+.view img{display:block;width:100%;height:auto;transition:transform 1.4s cubic-bezier(.4,0,.2,1)}
+.view::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,#9fe8ff0d 0 1px,transparent 1px 3px)}
+.proj:focus-within .view img{transform:translateY(calc(-100% + 100cqh));transition-duration:7s}
+.meta{grid-column:9/-1;display:flex;flex-direction:column;gap:var(--s4)}
+.meta h3{font-size:clamp(30px,3.2vw,44px);font-stretch:115%;margin-top:var(--s2)}
+.meta .desc{color:var(--muted);font-size:var(--t-m)}
+.kv{border-top:1px solid var(--line)}
+.kv p{display:flex;justify-content:space-between;gap:var(--s4);padding:var(--s3) 0;border-bottom:1px solid var(--line);font:500 13px/1.3 var(--mono);color:var(--silver)}
+.kv span{color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-size:var(--t-s)}
+.go{display:flex;gap:var(--s5);margin-top:var(--s2)}
+.tile{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:var(--s7);min-height:200px;padding:var(--s5);text-decoration:none;transition:background-size .6s cubic-bezier(.6,0,.2,1)}
+.tile.gh{grid-column:1/span 7}
+.tile.next{grid-column:8/-1}
+.tile .t{font:700 clamp(26px,3vw,40px)/1.05 var(--sans);font-stretch:114%;letter-spacing:-.02em;max-width:14ch}
+.tile .arr{position:absolute;right:var(--s5);bottom:var(--s5);font-size:24px;color:var(--accent)}
+.tile:hover,.tile:focus-visible{--cm:var(--accent);background-size:100% 1px,1px 100%,100% 1px,1px 100%,100% 1px,1px 100%,100% 1px,1px 100%} /* the crop marks draw the frame */
+.tile:hover .arr,.tile:focus-visible .arr{transform:translate(4px,-4px)}
+.tile.next:hover .arr,.tile.next:focus-visible .arr{transform:translateX(6px)}
+
+/* ===== services: typographic rows, each with a small working diagram ===== */
+.svcs{list-style:none;padding:0;border-top:1px solid var(--line)}
+.svc{position:relative;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));column-gap:var(--gut);align-items:center;padding:var(--s6) 0;border-bottom:1px solid var(--line)}
+.svc::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--accent);transform:scaleX(0);transform-origin:0;transition:transform .7s cubic-bezier(.6,0,.2,1)}
+.svc:hover::after{transform:scaleX(1)}
+.svc h3{grid-column:1/span 5;display:flex;align-items:baseline;gap:var(--s4);transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.svc h3 .ix{font-size:var(--t-s);letter-spacing:.06em}
+.svc p{grid-column:6/span 4;color:var(--muted);font-size:var(--t-m);max-width:34ch}
+.svc .viz{grid-column:10/-1;justify-self:end;width:132px;height:auto}
+.svc.lead{padding:var(--s7) 0}
+.svc.lead h3{grid-row:1;align-self:end;font-size:clamp(36px,4.6vw,64px);font-stretch:118%;letter-spacing:-.03em}
+.svc.lead p{grid-row:2;grid-column:1/span 5;align-self:start;margin-top:var(--s4);font-size:var(--t-l);color:var(--silver)}
+.svc.lead .viz{grid-column:7/-1;grid-row:1/span 2;width:100%;max-width:520px}
+/* diagrams: one stroke style everywhere (1.5px, round), cyan only on what moves */
+.viz{display:block;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--dim);overflow:visible}
+.viz *{vector-effect:non-scaling-stroke;transform-box:fill-box;transform-origin:center;animation-play-state:paused!important}
+.viz .f{fill:currentColor;stroke:none}
+.viz .a{color:var(--accent)}
+.viz .w{stroke-dasharray:3 4}
+.viz text{font:500 9px var(--mono);letter-spacing:.06em;fill:var(--dim);stroke:none;text-transform:uppercase}
+.viz.on *,.svc:hover .viz *,.svc:focus-within .viz *{animation-play-state:running!important}
+.v-page .b{animation:asm 6s infinite both}
+.v-page .b2{animation-delay:.12s}.v-page .b3{animation-delay:.24s}.v-page .b4{animation-delay:.36s}.v-page .b5{animation-delay:.48s}.v-page .b6{animation-delay:.6s}
+@keyframes asm{0%,62%,90%,100%{opacity:1;transform:none}68%,78%{opacity:0;transform:translateY(5px) scale(.7)}}
+.v-page .pk{animation:pk 6s infinite both}
+@keyframes pk{0%,4%{opacity:0;transform:none}8%{opacity:1;transform:none}20%{transform:translateX(42px)}28%{transform:translateX(86px)}36%,42%{opacity:1;transform:translateX(112px)}56%{opacity:1;transform:none}60%,100%{opacity:0;transform:none}}
+.v-page .led{animation:led 6s infinite both}
+@keyframes led{0%,18%,30%,100%{opacity:.25}20%,28%{opacity:1}}
+.v-page .top{animation:top 6s infinite both}
+@keyframes top{0%,34%,46%,100%{color:var(--dim)}36%,44%{color:var(--accent)}}
+.v-cart .item{animation:item 3.6s infinite both}
+@keyframes item{0%,100%{transform:translateY(22px);opacity:1}12%{transform:translateY(22px);opacity:0}18%{transform:none;opacity:0}28%{transform:none;opacity:1}46%{transform:translateY(22px)}52%{transform:translateY(19px)}58%{transform:translateY(22px)}}
+.v-cart .ok,.v-doc .ln{stroke-dasharray:1;stroke-dashoffset:0}
+.v-cart .ok{animation:ok 3.6s infinite both}
+@keyframes ok{0%,10%,100%{stroke-dashoffset:0}14%,60%{stroke-dashoffset:1}74%{stroke-dashoffset:0}}
+.v-lock .d{animation:dot 3.4s infinite both}
+.v-lock .d2{animation-delay:.15s}.v-lock .d3{animation-delay:.3s}.v-lock .d4{animation-delay:.45s}.v-lock .d5{animation-delay:.6s}
+@keyframes dot{0%,8%,100%{opacity:1}12%,30%{opacity:0}36%{opacity:1}}
+.v-lock .sh{animation:sh 3.4s infinite both}
+@keyframes sh{0%,6%,100%{transform:none;color:var(--accent)}12%,60%{transform:translateY(-5px);color:var(--dim)}68%{transform:none;color:var(--accent)}}
+.v-pin .pin{animation:pin 3.2s infinite both}
+@keyframes pin{0%,100%{transform:none;opacity:1}10%{transform:translateY(-20px);opacity:0}30%{transform:translateY(-20px);opacity:1}44%{transform:none}50%{transform:translateY(-4px)}56%{transform:none}}
+.v-pin .rip{opacity:0;animation:rip 3.2s infinite both}
+@keyframes rip{0%,44%{transform:scale(.4);opacity:0}46%{opacity:.9}80%,100%{transform:scale(2.4);opacity:0}}
+.v-frames .sel{animation:sel 4.2s infinite both}
+@keyframes sel{0%,24%,100%{transform:none}33%,57%{transform:translateX(41px)}66%,90%{transform:translateX(82px)}}
+.v-doc .ln{animation:ln 3s infinite both}
+.v-doc .l2{animation-delay:.12s}.v-doc .l3{animation-delay:.24s}.v-doc .l4{animation-delay:.36s}.v-doc .l5{animation-delay:.48s}
+@keyframes ln{0%,6%,100%{stroke-dashoffset:0}10%,24%{stroke-dashoffset:1}40%{stroke-dashoffset:0}}
+
+/* ===== stack: what I build with, as the file it would be ===== */
+.code{margin-left:calc((100% + var(--gut))/var(--cols)*2);border-radius:2px;background:var(--panel);box-shadow:0 0 0 1px var(--line2);font:400 15px/1.9 var(--mono)}
+.code .file{display:flex;justify-content:space-between;gap:var(--s4);padding:var(--s3) var(--s5);border-bottom:1px solid var(--line);font-size:var(--t-s);color:var(--dim)}
+.code .file span:first-child{color:var(--silver)}
+.json{list-style:none;padding:var(--s4) 0;counter-reset:ln}
+.json .br{padding-left:72px;color:var(--dim)}
+.json li{position:relative;display:flex;flex-wrap:wrap;padding:0 var(--s5) 0 96px;counter-increment:ln;transition:background-color .3s,box-shadow .3s}
+.json li::before{position:absolute;left:0;width:48px;text-align:right;color:#8193a980;content:counter(ln);content:counter(ln) / ""}
+.json b{font-weight:500;color:var(--accent2);margin-right:1ch;transition:color .3s}
+.json b::before{content:'"';content:'"' / ""}
+.json b::after{color:var(--dim);content:'": [';content:'": [' / ""}
+.json span{color:var(--silver);margin-right:1ch;transition:color .3s}
+.json span::before{color:var(--dim);content:'"';content:'"' / ""}
+.json span::after{color:var(--dim);content:'",';content:'",' / ""}
+.json span:last-child::after{content:'"],';content:'"],' / ""}
+.json li:nth-last-child(2) span:last-child::after{content:'"]';content:'"]' / ""}
+.json li:hover{background:#3cc8f00f;box-shadow:inset 2px 0 0 var(--accent)}
+.json li:hover b{color:var(--accent)}
+.json li:hover span{color:#fff}
+
+/* ===== about ===== */
+.about{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:var(--s6) var(--gut);align-items:start}
+.me{grid-column:1/span 4;grid-row:1/span 3;position:relative;aspect-ratio:4/5;display:flex;flex-direction:column;justify-content:space-between;padding:var(--s5);overflow:hidden;container-type:inline-size}
+.me .mono{display:block;margin:auto 0;font:900 clamp(110px,14vw,210px)/.8 var(--sans);font-size:47cqi;font-stretch:125%;letter-spacing:-.07em;color:transparent;-webkit-text-stroke:1.5px #c5d0dc59;
+  background:linear-gradient(transparent 47%,var(--accent) 47% 55%,transparent 55% 70%,#c5d0dc 70% 72%,transparent 72%) 0 0/100% 100%;-webkit-background-clip:text;background-clip:text} /* glitch slices, as in the logo */
+.me .who{font:500 var(--t-s)/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--silver)}
+.me .who span{color:var(--dim)}
+.me::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,#9fe8ff12 0 1px,transparent 1px 3px)}
+.intro{grid-column:6/-1;font:500 clamp(24px,2.5vw,34px)/1.3 var(--sans);font-stretch:104%;letter-spacing:-.01em}
+.stats{grid-column:6/-1;display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.stats>div{padding:var(--s5) 0 0}
+.stats>div+div{padding-left:var(--gut);border-left:1px solid var(--line)}
+.stats b{display:inline-block;font:850 clamp(84px,10vw,150px)/.85 var(--sans);font-stretch:118%;letter-spacing:-.05em}
+.stats p{margin-top:var(--s3);font:500 var(--t-s)/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.place{grid-column:6/-1;display:grid;grid-template-columns:1fr 1fr;gap:var(--gut);border-top:1px solid var(--line);padding-top:var(--s4)}
+.place p{display:flex;flex-direction:column;gap:var(--s1);font-size:var(--t-m);color:var(--silver)}
+.place span{font:500 var(--t-s)/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.place b{font:600 var(--t-xl)/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--text)}
+
+/* ===== contact ===== */
+.say{font:800 var(--t-2xl)/.98 var(--sans);font-stretch:118%;letter-spacing:-.03em;max-width:12ch}
+.mail{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3) var(--s5);margin:var(--s6) 0 clamp(48px,7vw,96px)}
+.mail a{font:500 clamp(17px,2.2vw,28px)/1.2 var(--mono);color:var(--accent2);text-decoration:none;word-break:break-all;background:linear-gradient(var(--accent) 0 0) 0 100%/100% 1px no-repeat;padding-bottom:var(--s1)}
+.copy{font:600 var(--t-s)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--text);background:none;border:0;box-shadow:inset 0 0 0 1px var(--line2);border-radius:2px;padding:var(--s3) var(--s4);cursor:pointer;transition:background-color .3s,color .3s,box-shadow .3s}
+.copy:hover,.copy:focus-visible{background:var(--text);color:var(--ink)}
+.copy.done{background:var(--accent);color:var(--ink);box-shadow:none}
+.reach{border-top:1px solid var(--line)}
+.reach .row{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:72px minmax(0,1fr) auto 56px;align-items:center;gap:var(--s4);padding:var(--s5) 0;border-bottom:1px solid var(--line);text-decoration:none;transition:color .35s}
+.reach .row::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--accent);clip-path:inset(0 100% 0 0);transition:clip-path .6s cubic-bezier(.6,0,.2,1)} /* fills from the left */
+.reach .row b{font:700 clamp(30px,4.6vw,64px)/1 var(--sans);font-stretch:114%;letter-spacing:-.025em;transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.reach .row .h{font:500 14px/1.2 var(--mono);color:var(--muted);transition:color .35s}
+.reach .row .ix{padding-left:var(--s2)}
+.reach .row .arr{justify-self:center;font-size:26px;color:var(--accent)}
+.reach .row:hover,.reach .row:focus-visible{color:var(--ink);outline-offset:-2px}
+.reach .row:hover::before,.reach .row:focus-visible::before{clip-path:inset(0)}
+.reach .row:hover :is(.h,.ix,.arr),.reach .row:focus-visible :is(.h,.ix,.arr){color:var(--ink)}
+.reach .row:focus-visible b{transform:translateX(16px)}
+.reach .row:focus-visible .arr{transform:rotate(45deg)}
+
+/* ===== footer ===== */
+footer{margin-top:clamp(88px,12vw,168px);border-top:1px solid var(--line)}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s3) var(--s5);min-height:72px;padding-block:var(--s4);font:500 var(--t-s)/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+footer .lnk{font-size:var(--t-s)}
 
 /* ===== motion ===== */
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;scroll-padding-top:49px} /* anchor jumps + keyboard focus land below the sticky nav (48px shrunk + border) */
 body{overflow-x:hidden}
 .wrap,footer{position:relative;z-index:1}
-html{scroll-padding-top:49px} /* anchor jumps + keyboard focus land below the sticky nav (48px shrunk + border) */
-/* liquid background: blurred morphing blobs */
-.liquid{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;filter:blur(70px) saturate(140%);opacity:.55}
+/* liquid background: blurred morphing blobs, kept low so the canvas reads */
+.liquid{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;filter:blur(70px) saturate(140%);opacity:.34}
 .liquid i{position:absolute;width:45vmax;height:45vmax;background:var(--c);animation:morph 18s ease-in-out infinite alternate,drift var(--d) ease-in-out infinite alternate}
 .liquid i:nth-child(1){--c:#0e6f9c;--d:22s;top:-15%;left:-10%}
 .liquid i:nth-child(2){--c:#3cc8f0;--d:27s;top:40%;right:-15%;opacity:.5;animation-delay:-5s}
@@ -63,39 +257,31 @@ html{scroll-padding-top:49px} /* anchor jumps + keyboard focus land below the st
 @keyframes morph{0%{border-radius:42% 58% 70% 30%/45% 45% 55% 55%}33%{border-radius:70% 30% 46% 54%/30% 29% 71% 70%}66%{border-radius:28% 72% 33% 67%/62% 66% 34% 38%}100%{border-radius:55% 45% 30% 70%/40% 60% 40% 60%}}
 @keyframes drift{to{transform:translate(8vw,6vh) rotate(160deg) scale(1.15)}}
 /* scroll progress + nav */
-#bar{position:fixed;top:0;left:0;height:3px;width:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,var(--accent),#2ad4c6,var(--accent2));z-index:20}
+#bar{position:fixed;top:0;left:0;height:2px;width:100%;transform-origin:0 50%;transform:scaleX(0);background:var(--accent);z-index:20}
 nav{transition:height .3s,background .3s}
 nav.small .wrap{height:48px}
 nav .wrap{transition:height .3s}
-nav .links a{position:relative}
-nav .links a::after{content:"";position:absolute;left:0;bottom:-4px;height:2px;width:100%;background:var(--accent);transform:scaleX(0);transition:transform .35s cubic-bezier(.6,0,.2,1)}
-nav .links a:hover{color:var(--text)}
-nav .links a:hover::after{transform:scaleX(1)}
+nav .links a::after{content:"";position:absolute;left:0;bottom:0;height:1px;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:0;transition:transform .35s cubic-bezier(.6,0,.2,1)}
+nav .links a:hover,nav .links a:focus-visible{color:var(--text)}
+nav .links a:hover::after,nav .links a:focus-visible::after{transform:scaleX(1)}
 nav img{animation:spin 20s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 /* hero */
-.hero{background:linear-gradient(#070b12aa,transparent 70%,var(--bg)),url(img/banner.jpg) center/cover;overflow:hidden}
-.blobwrap{position:relative;display:inline-block;animation:float 6s ease-in-out infinite}
-.blobwrap::before{content:"";position:absolute;inset:-22px;background:conic-gradient(from 0deg,var(--accent),#1b3f8f,#2ad4c6,var(--accent));animation:morph 8s ease-in-out infinite alternate,spin 12s linear infinite;filter:blur(14px);opacity:.7;z-index:-1}
+.blobwrap{animation:float 6s ease-in-out infinite}
+.blobwrap::before{content:"";position:absolute;inset:-22px;background:conic-gradient(from 0deg,var(--accent),#1b3f8f,#2ad4c6,var(--accent));animation:morph 8s ease-in-out infinite alternate,spin 12s linear infinite;filter:blur(14px);opacity:.45;z-index:-1}
 @keyframes float{50%{transform:translateY(-14px)}}
-h1 span,.shine{background:linear-gradient(90deg,var(--accent),#fff,#2ad4c6,var(--accent));background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 5s linear infinite}
-@keyframes shine{to{background-position:300% 0}}
 h1 .ch{display:inline-block;opacity:0;transform:translateY(40px) rotate(8deg);filter:blur(8px);animation:chIn .9s cubic-bezier(.2,.8,.2,1) forwards}
 @keyframes chIn{to{opacity:1;transform:none;filter:none}}
 .hero p{animation:fadeUp 1s .8s both}
 .hero .btn{animation:fadeUp 1s 1.1s both}
 .hero .btn+.btn{animation-delay:1.25s}
 @keyframes fadeUp{from{opacity:0;transform:translateY(24px)}}
-.scroll{display:block;width:26px;height:42px;border:2px solid var(--muted);border-radius:14px;margin:40px auto 0;position:relative}
-.scroll::after{content:"";position:absolute;left:50%;top:8px;width:4px;height:8px;margin-left:-2px;border-radius:2px;background:var(--accent);animation:wheel 1.6s infinite}
-@keyframes wheel{to{transform:translateY(14px);opacity:0}}
 /* liquid-fill buttons */
-.btn{position:relative;overflow:hidden;isolation:isolate;transition:transform .3s,box-shadow .3s}
 .btn::before{content:"";position:absolute;left:-10%;width:120%;height:200%;top:100%;background:#fff;border-radius:40%;z-index:-1;transition:top .6s cubic-bezier(.2,.8,.2,1)}
-.btn:hover::before{top:-50%;animation:spin 6s linear infinite}
-.btn:hover{transform:translateY(-3px);box-shadow:0 10px 30px #3cc8f055}
+.btn:hover::before,.btn:focus-visible::before{top:-50%;animation:spin 6s linear infinite}
 .btn.ghost::before{background:var(--accent)}
-.btn.ghost:hover{color:#04121a}
+.btn.ghost:hover,.btn.ghost:focus-visible{color:var(--ink)}
+.btn:hover .arr,.btn:focus-visible .arr{transform:translate(2px,-2px)}
 .btn .rip{position:absolute;border-radius:50%;background:#ffffff88;transform:scale(0);animation:rip .7s ease-out forwards;pointer-events:none}
 @keyframes rip{to{transform:scale(4);opacity:0}}
 /* reveal on scroll */
@@ -105,27 +291,72 @@ h1 .ch{display:inline-block;opacity:0;transform:translateY(40px) rotate(8deg);fi
 [data-r].in{opacity:1;transform:none;filter:none}
 h2::after{transform:scaleX(0);transform-origin:0;transition:transform 1s .3s cubic-bezier(.6,0,.2,1)}
 h2.in::after{transform:scaleX(1)}
-/* cards: glow follow + tilt + gradient border */
-.card{position:relative;transform-style:preserve-3d;transition:transform .25s ease-out,border-color .3s,box-shadow .3s;background:radial-gradient(400px circle at var(--x,50%) var(--y,50%),#3cc8f01f,transparent 50%),var(--card)}
-.card:hover{border-color:#3cc8f088;box-shadow:0 20px 50px -20px #3cc8f066}
-.card h3{transition:transform .3s}
-.card:hover h3{transform:translateZ(30px)}
-.project img{transition:transform .8s cubic-bezier(.2,.8,.2,1)}
-.project{overflow:hidden}
-.project:hover img{transform:scale(1.06)}
-.stats b{display:inline-block}
-.stats .card:hover b{animation:pop .5s}
-@keyframes pop{50%{transform:scale(1.3)}}
-/* tags wave */
-.tags span{transition:background .3s,color .3s,transform .3s;animation:bob 3s ease-in-out infinite;animation-delay:calc(var(--i)*-.2s)}
-.tags span:hover{background:var(--accent);color:#04121a;transform:translateY(-4px) scale(1.08)}
-@keyframes bob{50%{translate:0 -5px}}
-.contact .card:hover p{color:var(--accent2)}
+/* glitch: a short RGB split on what you point at (HIGH / MEDIUM) */
+@keyframes rgb{0%,100%{text-shadow:none}20%{text-shadow:-2px 0 var(--glitch),2px 0 var(--accent)}45%{text-shadow:2px 0 var(--glitch),-2px 0 var(--accent)}70%{text-shadow:-1px 0 var(--glitch),1px 0 var(--accent)}}
+@keyframes split{0%,100%{box-shadow:0 0 0 1px var(--line2)}25%{box-shadow:-3px 0 0 #ff5ac866,3px 0 0 #3cc8f066,0 0 0 1px var(--line2)}55%{box-shadow:2px 0 0 #ff5ac866,-2px 0 0 #3cc8f066,0 0 0 1px var(--accent)}}
+@keyframes flicker{0%,100%{opacity:0}15%,45%{opacity:1}30%,60%{opacity:.3}}
+@keyframes slice{0%,100%{background-position:0 0}30%{background-position:0 -9px}60%{background-position:0 7px}}
+html:not(.q-low) .shot:hover{animation:split .45s steps(3)}
+html:not(.q-low) .shot:hover .view::after,html:not(.q-low) .me:hover::after{animation:flicker .5s steps(2)}
+html:not(.q-low) :is(.lnk,.tile,.svc,.reach .row):is(:hover,:focus-visible) .ix,html:not(.q-low) :is(.lnk:hover,.tile:hover .t,.stats b:hover){animation:rgb .35s steps(2)}
+html:not(.q-low) .me:hover .mono{animation:slice .4s steps(2)}
+/* simple hovers where springs don't run (LOW tier, or cursor-build switched off) */
+:is(html:not(.lq),html.q-low) .shot:hover .view img{transform:translateY(calc(-100% + 100cqh));transition-duration:7s}
+:is(html:not(.lq),html.q-low) .svc:hover h3{transform:translateX(12px)}
+:is(html:not(.lq),html.q-low) .reach .row:hover b{transform:translateX(16px)}
+:is(html:not(.lq),html.q-low) .reach .row:hover .arr{transform:rotate(45deg)}
+/* LOW: no texture layer, no light, diagrams play only while pointed at */
+html.q-low body::after,html.q-low .glow-edge::after{display:none}
+html.q-low .viz.on *{animation-play-state:paused!important}
+html.q-low :is(.svc:hover,.svc:focus-within) .viz *{animation-play-state:running!important}
+/* touch screens: the screenshot pans through the page on its own while in view */
+@media(hover:none){html:not(.q-low) .shot.on .view img{animation:pan 16s ease-in-out 1.2s infinite alternate}}
+@keyframes pan{0%,8%{transform:none}92%,100%{transform:translateY(calc(-100% + 100cqh))}}
 /* cursor glow */
-#glow{position:fixed;width:340px;height:340px;margin:-170px;border-radius:50%;background:radial-gradient(#3cc8f033,transparent 65%);pointer-events:none;z-index:0;transition:opacity .3s;opacity:0}
+#glow{position:fixed;width:340px;height:340px;margin:-170px;border-radius:50%;background:radial-gradient(#3cc8f026,transparent 65%);pointer-events:none;z-index:0;transition:opacity .3s;opacity:0}
 #dot{position:fixed;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--accent);pointer-events:none;z-index:30;mix-blend-mode:screen;transition:width .25s,height .25s,margin .25s;opacity:0}
 #dot.big{width:44px;height:44px;margin:-22px;background:#3cc8f044}
 @media(hover:none){#glow,#dot{display:none}}
+
+/* ===== phones: four columns, same family ===== */
+@media(max-width:767px){
+  :root{--gut:16px;--cols:4;--t-b:16px}
+  nav b{display:none}
+  nav .links{margin-left:auto;gap:var(--s3)}
+  nav .links i{display:none}
+  .hero{padding-top:var(--s6)}
+  .hero .tag{padding-right:96px}
+  .hero .tag span:last-child{display:none}
+  .hero h1{grid-column:1/-1;margin:var(--s7) 0 var(--s5)}
+  .blobwrap{position:absolute;top:-6px;right:var(--gut);width:76px}
+  .blobwrap::before{inset:-12px}
+  .lede,.cta{grid-column:1/-1}
+  .cta .btn{flex:1 1 220px;justify-content:space-between}
+  .scroll{grid-column:1/-1;grid-row:5;justify-self:start;margin-top:var(--s6)}
+  .shot,.meta,.tile.gh,.tile.next{grid-column:1/-1}
+  .shot{margin:0 calc(-1*var(--gut));border-radius:0;box-shadow:0 1px 0 var(--line2),0 -1px 0 var(--line2)}
+  .tile{min-height:150px}
+  .svc{grid-template-columns:minmax(0,1fr) 84px;row-gap:var(--s2);padding:var(--s5) 0}
+  .svc h3,.svc p{grid-column:1}
+  .svc .viz{grid-column:2;grid-row:1/span 2;width:84px}
+  .svc.lead h3,.svc.lead p{grid-column:1/-1}
+  .svc.lead .viz{grid-column:1/-1;grid-row:3;margin-top:var(--s5);max-width:none}
+  .code{margin-left:0;font-size:13px;line-height:1.8}
+  .code .file span:last-child{display:none}
+  .json .br{padding-left:32px}
+  .json li{padding:0 var(--s4) 0 48px}
+  .json li::before{width:24px}
+  .me{grid-column:1/span 2;grid-row:2;padding:var(--s3)}
+  .intro,.stats{grid-column:1/-1}
+  .place{grid-column:3/-1;grid-row:2;grid-template-columns:1fr;align-content:end;border:0;padding:0}
+  .stats>div+div{padding-left:var(--s4)}
+  .reach .row{grid-template-columns:36px minmax(0,1fr) 32px;row-gap:var(--s1);padding:var(--s4) 0}
+  .reach .row .ix{grid-row:1/span 2;padding-left:var(--s1)}
+  .reach .row .h{grid-column:2;grid-row:2}
+  .reach .row .arr{grid-column:3;grid-row:1/span 2;font-size:20px}
+  footer .wrap{flex-direction:column;align-items:flex-start;padding-block:var(--s5)}
+}
+@media(max-width:359px){nav .links{gap:var(--s2)}nav .links a{font-size:11px;letter-spacing:.03em}} /* five links still fit a 320px phone */
 /* accessibility: honor reduced-motion */
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}[data-r],h1 .ch{opacity:1;transform:none;filter:none}html{scroll-behavior:auto}}
 </style>
@@ -133,78 +364,159 @@ h2.in::after{transform:scaleX(1)}
 <body>
 <div class="liquid" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div id="bar"></div><div id="glow"></div><div id="dot"></div>
-<nav><div class="wrap">
-  <img src="img/logo.png" alt="GlitchX Studio logo" decoding="async"><b>GlitchX Studio</b>
-  <div class="links"><a href="#services" data-t="navServices">Services</a><a href="#work" data-t="navWork">Work</a><a href="#contact" data-t="navContact">Contact</a></div>
+<nav aria-label="Main"><div class="wrap">
+  <img src="img/logo-96.webp" width="32" height="32" alt="GlitchX Studio logo" decoding="async"><b>GlitchX Studio</b>
+  <div class="links"><a href="#work"><i>01</i>Work</a><a href="#services"><i>02</i>Services</a><a href="#skills"><i>03</i>Stack</a><a href="#about"><i>04</i>About</a><a href="#contact"><i>05</i>Contact</a></div>
 </div></nav>
 
-<header class="hero"><div class="wrap">
-  <span class="blobwrap"><img src="img/logo.png" alt="" decoding="async"></span>
-  <h1>GlitchX <span>Studio</span></h1>
-  <p data-t="tagline">Full-stack web developer in Lahore, Pakistan. Fast, mobile-friendly websites — from design to backend, login and payments.</p>
-  <a class="btn" href="https://wa.me/923154887946" data-t="hire">Hire me on WhatsApp</a>
-  <a class="btn ghost" href="https://www.fiverr.com/glitchx_studio" data-t="fiverr">View on Fiverr</a>
-  <a class="scroll" href="#about" aria-label="Scroll down"></a>
+<header class="hero" id="top"><div class="wrap">
+  <p class="tag"><span class="ix">00</span><span>index.html</span><span>Full-stack web development · Lahore, PK</span></p>
+  <h1>Glitch<span>X</span> Studio</h1>
+  <span class="blobwrap"><img src="img/logo-480.webp" width="480" height="483" alt="" decoding="async" fetchpriority="high"></span>
+  <p class="lede">Full-stack web developer in Lahore, Pakistan. Fast, mobile-friendly websites — from design to backend, login and payments.</p>
+  <div class="cta">
+    <a class="btn" href="https://wa.me/923154887946">Hire me on WhatsApp <span class="arr" aria-hidden="true">↗</span></a>
+    <a class="btn ghost" href="https://www.fiverr.com/glitchx_studio">View on Fiverr <span class="arr" aria-hidden="true">↗</span></a>
+  </div>
+  <a class="scroll" href="#work"><span class="arr" aria-hidden="true">↓</span>01 Selected work</a>
 </div></header>
 
-<section id="about"><div class="wrap">
-  <h2 data-t="aboutH">About</h2>
-  <p data-t="about">I'm a student and an active web developer with almost 3 years of experience building websites. I handle both frontend and backend, and I'm always looking for new challenges.</p>
-  <div class="stats">
-    <div class="card"><b>3</b><p data-t="years">Years experience</p></div>
-    <div class="card"><b>9+</b><p data-t="types">Website types</p></div>
-    <div class="card"><b>📍</b><p>Lahore, Punjab</p></div>
+<section id="work"><div class="wrap">
+  <p class="tag"><span class="ix">01/05</span><span>&lt;section id="work"&gt;</span></p>
+  <h2>Selected work</h2>
+  <div class="work">
+    <article class="proj">
+      <figure class="shot glow-edge" data-build="box">
+        <figcaption class="bar"><i aria-hidden="true"></i><a href="https://glitchx-studio.netlify.app/">glitchx-studio.netlify.app</a><em>live</em></figcaption>
+        <div class="view"><img src="img/work/furniture-store-1280.webp" srcset="img/work/furniture-store-640.webp 640w, img/work/furniture-store-1280.webp 1280w" sizes="(max-width: 767px) 100vw, 800px" width="1280" height="4636" loading="lazy" decoding="async" data-build="none"
+          alt="Full-page screenshot of the furniture store demo: a hero with Shop Now and Explore Categories buttons, furniture collections, why-choose-us features, featured products and the footer."></div>
+      </figure>
+      <div class="meta">
+        <p class="tag"><span class="ix">P—01</span><span>2026</span><span>Demo build</span></p>
+        <h3>Furniture store</h3>
+        <p class="desc">A responsive e-commerce showcase: light/dark theme, live price calculator, instant search, WhatsApp enquiries and a Supabase admin panel.</p>
+        <div class="kv"><p><span>Role</span>Frontend + backend</p><p><span>Hosting</span>Netlify</p></div>
+        <p class="chips"><span>React</span><span>Vite</span><span>React Router</span><span>Supabase</span></p>
+        <div class="go">
+          <a class="lnk" href="https://glitchx-studio.netlify.app/">Live site <span class="arr" aria-hidden="true">↗</span></a>
+          <a class="lnk" href="https://github.com/tauseefxblaze-crypto/furniture-store-demo">Code <span class="arr" aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </article>
+    <a class="tile crop gh" href="https://github.com/tauseefxblaze-crypto" data-build="box">
+      <span class="tag"><span class="ix">02</span><span>github.com/tauseefxblaze-crypto</span></span>
+      <span class="t">More code on GitHub</span><span class="arr" aria-hidden="true">↗</span>
+    </a>
+    <a class="tile crop next" href="#contact" data-build="box">
+      <span class="tag"><span class="ix">03</span><span>open slot</span></span>
+      <span class="t">Next: your website</span><span class="arr" aria-hidden="true">→</span>
+    </a>
   </div>
 </div></section>
 
 <section id="services"><div class="wrap">
-  <h2 data-t="servicesH">Services</h2>
-  <div class="grid">
-    <div class="card"><h3>Full Website</h3><p>Fully functional, mobile-friendly websites, frontend to backend.</p></div>
-    <div class="card"><h3>E-commerce</h3><p>Online stores with cart, orders and payment integration.</p></div>
-    <div class="card"><h3>Login &amp; Membership</h3><p>User accounts, secure login and members-only content.</p></div>
-    <div class="card"><h3>Business Website</h3><p>Professional sites that bring local customers to your business.</p></div>
-    <div class="card"><h3>Portfolio Website</h3><p>Show your work and get clients — like this one.</p></div>
-    <div class="card"><h3>Informational Website</h3><p>Clear, fast sites for schools, clinics, services and more.</p></div>
-  </div>
+  <p class="tag"><span class="ix">02/05</span><span>&lt;section id="services"&gt;</span></p>
+  <h2>Services</h2>
+  <ol class="svcs">
+    <li class="svc lead" data-build="box">
+      <h3><span class="ix">01</span>Full Website</h3>
+      <p>Mobile-friendly websites, frontend to backend.</p>
+      <svg class="viz v-page" viewBox="0 0 320 140" aria-hidden="true" data-build="none">
+        <rect x="6" y="6" width="150" height="128" rx="2"/><path d="M6 20h150"/><circle class="f" cx="13" cy="13" r="1.6"/><circle class="f" cx="19" cy="13" r="1.6"/>
+        <rect class="b" x="16" y="28" width="130" height="9" rx="1"/><rect class="b b2" x="16" y="45" width="78" height="38" rx="1"/><rect class="b b3 a" x="102" y="45" width="44" height="38" rx="1"/>
+        <rect class="b b4" x="16" y="91" width="38" height="33" rx="1"/><rect class="b b5" x="62" y="91" width="38" height="33" rx="1"/><rect class="b b6" x="108" y="91" width="38" height="33" rx="1"/>
+        <path class="w" d="M160 70h36M240 70h26"/>
+        <rect x="198" y="40" width="42" height="60" rx="2"/><path d="M206 55h22M206 70h22M206 85h22"/><circle class="f a led" cx="233" cy="55" r="1.8"/><circle class="f a led" cx="233" cy="70" r="1.8"/>
+        <ellipse class="top" cx="290" cy="48" rx="22" ry="7"/><path d="M268 48v42c0 3.9 9.8 7 22 7s22-3.1 22-7V48M268 69c0 3.9 9.8 7 22 7s22-3.1 22-7"/>
+        <circle class="f a pk" cx="158" cy="70" r="3.2"/>
+        <text x="219" y="116" text-anchor="middle">server</text><text x="290" y="116" text-anchor="middle">db</text><text x="81" y="146" text-anchor="middle">page</text>
+      </svg>
+    </li>
+    <li class="svc" data-build="box">
+      <h3><span class="ix">02</span>E-commerce</h3>
+      <p>Online stores with cart, orders and payment integration.</p>
+      <svg class="viz v-cart" viewBox="0 0 132 72" aria-hidden="true" data-build="none"><path d="M12 16h10l8 30h48l8-22H32"/><circle cx="38" cy="56" r="4"/><circle cx="72" cy="56" r="4"/><rect class="item a" x="47" y="4" width="14" height="14" rx="1"/><path class="ok a" pathLength="1" d="M100 22l6 6 13-13"/></svg>
+    </li>
+    <li class="svc" data-build="box">
+      <h3><span class="ix">03</span>Login &amp; Membership</h3>
+      <p>User accounts, secure login and members-only content.</p>
+      <svg class="viz v-lock" viewBox="0 0 132 72" aria-hidden="true" data-build="none"><rect x="6" y="24" width="80" height="24" rx="2"/><circle class="f d" cx="19" cy="36" r="2.2"/><circle class="f d d2" cx="29" cy="36" r="2.2"/><circle class="f d d3" cx="39" cy="36" r="2.2"/><circle class="f d d4" cx="49" cy="36" r="2.2"/><circle class="f d d5" cx="59" cy="36" r="2.2"/><rect x="100" y="34" width="24" height="20" rx="2"/><path class="sh" d="M105 34v-6a7 7 0 0 1 14 0v6"/><circle class="f a" cx="112" cy="44" r="2"/></svg>
+    </li>
+    <li class="svc" data-build="box">
+      <h3><span class="ix">04</span>Business Website</h3>
+      <p>Sites that bring local customers to your business.</p>
+      <svg class="viz v-pin" viewBox="0 0 132 72" aria-hidden="true" data-build="none"><path d="M4 52h124M4 26h124M38 4v64M96 4v64" opacity=".45"/><ellipse class="rip a" cx="66" cy="50" rx="8" ry="2.6"/><g class="pin a"><path d="M66 48c-7-9-11-14-11-20a11 11 0 0 1 22 0c0 6-4 11-11 20z"/><circle cx="66" cy="28" r="3.4"/></g></svg>
+    </li>
+    <li class="svc" data-build="box">
+      <h3><span class="ix">05</span>Portfolio Website</h3>
+      <p>Show your work and get clients — like this one.</p>
+      <svg class="viz v-frames" viewBox="0 0 132 72" aria-hidden="true" data-build="none"><rect x="8" y="14" width="34" height="44" rx="2"/><rect x="49" y="14" width="34" height="44" rx="2"/><rect x="90" y="14" width="34" height="44" rx="2"/><path d="M14 48h22M55 48h22M96 48h22" opacity=".6"/><rect class="sel a" x="6" y="12" width="38" height="48" rx="3"/></svg>
+    </li>
+    <li class="svc" data-build="box">
+      <h3><span class="ix">06</span>Informational Website</h3>
+      <p>Clear, fast sites for schools, clinics, services and more.</p>
+      <svg class="viz v-doc" viewBox="0 0 132 72" aria-hidden="true" data-build="none"><rect x="28" y="4" width="76" height="64" rx="2"/><path class="ln a" pathLength="1" d="M38 16h40"/><path class="ln l2" pathLength="1" d="M38 28h56"/><path class="ln l3" pathLength="1" d="M38 38h50"/><path class="ln l4" pathLength="1" d="M38 48h56"/><path class="ln l5" pathLength="1" d="M38 58h32"/></svg>
+    </li>
+  </ol>
 </div></section>
 
 <section id="skills"><div class="wrap">
-  <h2 data-t="skillsH">Skills &amp; Tools</h2>
-  <!-- shortcut: suggested stack, remove anything you don't actually use -->
-  <div class="tags">
-    <span>HTML5</span><span>CSS3</span><span>JavaScript</span><span>React</span><span>Tailwind CSS</span>
-    <span>Node.js</span><span>Express</span><span>PHP</span><span>MySQL</span><span>MongoDB</span>
-    <span>REST APIs</span><span>Stripe / JazzCash / EasyPaisa</span><span>Git &amp; GitHub</span>
-    <span>Responsive Design</span><span>AI Prompt Engineering</span>
+  <p class="tag"><span class="ix">03/05</span><span>&lt;section id="skills"&gt;</span></p>
+  <h2>Stack</h2>
+  <!-- shortcut: suggested stack from an earlier session, still unconfirmed: remove anything you don't actually use -->
+  <div class="code glow-edge" data-build="box">
+    <p class="file"><span>stack.json</span><span>// grouped by what I build with it</span></p>
+    <ul class="json">
+      <li class="br" aria-hidden="true" data-build="lines">{</li>
+      <li data-build="lines"><b>interfaces</b><span>HTML5</span><span>CSS3</span><span>JavaScript</span><span>React</span><span>Tailwind CSS</span><span>Responsive Design</span></li>
+      <li data-build="lines"><b>servers</b><span>Node.js</span><span>Express</span><span>PHP</span><span>REST APIs</span></li>
+      <li data-build="lines"><b>data</b><span>MySQL</span><span>MongoDB</span></li>
+      <li data-build="lines"><b>payments</b><span>Stripe</span><span>JazzCash</span><span>EasyPaisa</span></li>
+      <li data-build="lines"><b>workflow</b><span>Git &amp; GitHub</span><span>AI Prompt Engineering</span></li>
+      <li class="br" aria-hidden="true" data-build="lines">}</li>
+    </ul>
   </div>
 </div></section>
 
-<section id="work"><div class="wrap">
-  <h2 data-t="workH">Projects</h2>
-  <div class="grid">
-    <!-- copy this card per project; put screenshot in img/ -->
-    <div class="card project">
-      <img src="img/banner.jpg" alt="Project screenshot" loading="lazy" decoding="async">
-      <h3>Project Name</h3>
-      <p>Short description: what it is, who it's for, what you built.</p>
-      <a href="#">Live site →</a>
+<section id="about"><div class="wrap">
+  <p class="tag"><span class="ix">04/05</span><span>&lt;section id="about"&gt;</span></p>
+  <h2>About</h2>
+  <div class="about">
+    <div class="me crop" data-build="box"><span class="mono" aria-hidden="true">TM</span><p class="who">Tauseef Mahmood<br><span>GlitchX Studio</span></p></div>
+    <p class="intro">I'm Tauseef — a student and active web developer with almost 3 years of building websites. I handle both frontend and backend.</p>
+    <div class="stats">
+      <div><b>3</b><p>years building websites</p></div>
+      <div><b>9+</b><p>website types</p></div>
+    </div>
+    <div class="place">
+      <p><span>Based in</span>Lahore, Punjab, Pakistan</p>
+      <p><span>Local time</span><b class="clock">--:--</b>PKT · UTC+5</p>
     </div>
   </div>
 </div></section>
 
 <section id="contact"><div class="wrap">
-  <h2 data-t="contactH">Contact</h2>
-  <div class="grid contact">
-    <a class="card" href="https://wa.me/923154887946"><h3>WhatsApp</h3><p>+92 315 4887946</p></a>
-    <a class="card" href="mailto:tauseefmahmood911@gmail.com"><h3>Email</h3><p>tauseefmahmood911@gmail.com</p></a>
-    <a class="card" href="https://www.fiverr.com/glitchx_studio"><h3>Fiverr</h3><p>@glitchx_studio</p></a>
-    <a class="card" href="https://github.com/tauseefxblaze-crypto"><h3>GitHub</h3><p>tauseefxblaze-crypto</p></a>
-    <a class="card" href="https://www.linkedin.com/in/tauseef-mahmood-804615428"><h3>LinkedIn</h3><p>Tauseef Mahmood</p></a>
+  <p class="tag"><span class="ix">05/05</span><span>&lt;section id="contact"&gt;</span></p>
+  <h2>Contact</h2>
+  <p class="say">Have a website in mind?</p>
+  <div class="mail">
+    <a href="mailto:tauseefmahmood911@gmail.com">tauseefmahmood911@gmail.com</a>
+    <button class="copy" type="button" data-copy="tauseefmahmood911@gmail.com">Copy email</button>
+    <span class="sr-only" role="status" data-build="none"></span>
+  </div>
+  <div class="contact reach">
+    <a class="row" href="https://wa.me/923154887946"><span class="ix">01</span><b>WhatsApp</b><span class="h">+92 315 4887946</span><span class="arr" aria-hidden="true">↗</span></a>
+    <a class="row" href="https://www.fiverr.com/glitchx_studio"><span class="ix">02</span><b>Fiverr</b><span class="h">@glitchx_studio</span><span class="arr" aria-hidden="true">↗</span></a>
+    <a class="row" href="https://github.com/tauseefxblaze-crypto"><span class="ix">03</span><b>GitHub</b><span class="h">tauseefxblaze-crypto</span><span class="arr" aria-hidden="true">↗</span></a>
+    <a class="row" href="https://www.linkedin.com/in/tauseef-mahmood-804615428"><span class="ix">04</span><b>LinkedIn</b><span class="h">Tauseef Mahmood</span><span class="arr" aria-hidden="true">↗</span></a>
   </div>
 </div></section>
 
-<footer>© <span id="y"></span> GlitchX Studio · Lahore, Pakistan</footer>
+<footer><div class="wrap">
+  <p>© <span id="y"></span> GlitchX Studio</p>
+  <p>Lahore, Pakistan · <span class="clock">--:--</span> PKT</p>
+  <a class="lnk" href="#top">Back to top <span class="arr" aria-hidden="true">↑</span></a>
+</div></footer>
 
 <script>
 document.getElementById("y").textContent=new Date().getFullYear();
@@ -213,6 +525,18 @@ const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lq=()=>document.documentElement.classList.contains("lq"); // cursor-build.js runs its own spring motion
 const $$=s=>[...document.querySelectorAll(s)];
 
+// local time in Lahore (Pakistan has no daylight saving: PKT is always UTC+5)
+const hm=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Karachi",hour:"2-digit",minute:"2-digit"});
+const tick=()=>$$(".clock").forEach(c=>c.textContent=hm.format(new Date()));
+tick();setInterval(tick,15000);
+
+// copy the email address
+$$("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{
+ const say=b.nextElementSibling,label="Copy email";
+ try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent="Copied";say.textContent="Email address copied";}
+ catch{getSelection().selectAllChildren(b.previousElementSibling);b.textContent="Press Ctrl+C";} // no clipboard access: select it instead
+ b.classList.add("done");clearTimeout(b.t);b.t=setTimeout(()=>{b.textContent=label;b.classList.remove("done");say.textContent=""},1800)}));
+
 // split hero title into animated letters
 const h1=document.querySelector("h1");
 h1.innerHTML=h1.innerHTML.replace(/(<span>)?([^<]+)(<\/span>)?/g,(m,a,txt,b)=>(a||"")+[...txt].map(c=>c===" "?" ":`<span class="ch">${c}</span>`).join("")+(b||""));
@@ -220,7 +544,7 @@ $$("h1 .ch").forEach((c,i)=>c.style.animationDelay=i*.05+"s");
 
 // scroll reveal with stagger
 $$("section h2, section > .wrap > p").forEach(e=>e.dataset.r="");
-$$(".grid, .stats, .tags").forEach(g=>[...g.children].forEach((c,i)=>{c.dataset.r=i%2?"right":"left";c.style.setProperty("--dl",i*.08+"s");c.style.setProperty("--i",i)}));
+$$(".work, .svcs, .json, .stats, .reach").forEach(g=>[...g.children].forEach((c,i)=>{c.dataset.r=i%2?"right":"left";c.style.setProperty("--dl",i*.08+"s");c.style.setProperty("--i",i)}));
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target)}}),{threshold:.15});
 $$("[data-r]").forEach(e=>io.observe(e));
 
@@ -239,19 +563,17 @@ $$(".btn").forEach(b=>b.addEventListener("pointerdown",e=>{const r=b.getBounding
  d.className="rip";Object.assign(d.style,{width:s+"px",height:s+"px",left:e.clientX-r.left-s/2+"px",top:e.clientY-r.top-s/2+"px"});b.append(d);setTimeout(()=>d.remove(),700)}));
 
 if(!calm){
- // card glow follow + 3D tilt
- $$(".card").forEach(c=>{c.addEventListener("pointermove",e=>{const r=c.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  c.style.setProperty("--x",x+"px");c.style.setProperty("--y",y+"px");
-  if(!lq())c.style.transform=`perspective(800px) rotateX(${(y/r.height-.5)*-10}deg) rotateY(${(x/r.width-.5)*10}deg) translateY(-4px)`});
-  c.addEventListener("pointerleave",()=>lq()||(c.style.transform=""))});
+ // diagrams loop and phone screenshots pan only while on screen (CSS decides per tier)
+ const vio=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle("on",e.isIntersecting)),{threshold:.35});
+ $$(".viz, .shot").forEach(e=>vio.observe(e));
+ // hairlines catch a soft light where the mouse is
+ $$(".glow-edge").forEach(c=>c.addEventListener("pointermove",e=>{if(document.documentElement.classList.contains("q-low"))return;const r=c.getBoundingClientRect();
+  c.style.setProperty("--x",e.clientX-r.left+"px");c.style.setProperty("--y",e.clientY-r.top+"px")}));
  // smooth cursor follower
  const glow=document.getElementById("glow"),dot=document.getElementById("dot");let mx=0,my=0,gx=0,gy=0;
  addEventListener("pointermove",e=>{if(lq())return;mx=e.clientX;my=e.clientY;dot.style.opacity=glow.style.opacity=1;dot.style.left=mx+"px";dot.style.top=my+"px"});
  (function loop(){if(lq())return;gx+=(mx-gx)*.08;gy+=(my-gy)*.08;glow.style.left=gx+"px";glow.style.top=gy+"px";requestAnimationFrame(loop)})();
- $$("a,.card").forEach(a=>{a.addEventListener("pointerenter",()=>dot.classList.add("big"));a.addEventListener("pointerleave",()=>dot.classList.remove("big"))});
- // hero parallax
- const hero=document.querySelector(".hero");
- addEventListener("scroll",()=>hero.style.backgroundPositionY=document.documentElement.classList.contains("q-low")?"":scrollY*.4+"px",{passive:true}); // LOW quality tier: no banner repaint on every scroll
+ $$("a,button").forEach(a=>{a.addEventListener("pointerenter",()=>dot.classList.add("big"));a.addEventListener("pointerleave",()=>dot.classList.remove("big"))});
 }
 </script>
 </body>
