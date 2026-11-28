@@ -114,7 +114,7 @@ nav .links i{font-style:normal;color:var(--accent);margin-right:6px}
 .view::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,#9fe8ff0d 0 1px,transparent 1px 3px)}
 .proj:focus-within .view img{transform:translateY(calc(-100% + 100cqh));transition-duration:7s}
 .meta{grid-column:9/-1;display:flex;flex-direction:column;gap:var(--s4)}
-.proj.rev .shot{grid-column:5/-1;grid-row:1}.proj.rev .meta{grid-column:1/span 4}
+@media(min-width:768px){.proj.rev .shot{grid-column:5/-1;grid-row:1}.proj.rev .meta{grid-column:1/span 4}}
 .meta h3{font-size:clamp(30px,3.2vw,44px);font-stretch:115%;margin-top:var(--s2)}
 .meta .desc{color:var(--muted);font-size:var(--t-m)}
 .kv{border-top:1px solid var(--line)}
