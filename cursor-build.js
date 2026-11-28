@@ -4,7 +4,7 @@
 'use strict';
 // ======================= SETTINGS =======================
 const MAX_ON_SCREEN = 40;    // extra jobs wait in a queue
-const SPEED = 0.7;           // multiplies every timing (0.5 = twice as fast, 2 = half speed)
+const SPEED = 0.5;           // multiplies every timing (0.5 = twice as fast, 2 = half speed)
 const FAILSAFE = 8000;       // a started section still unfinished after this pours in at once
 const LIQUID = 1;            // 0 = off … 1 = full: goo, distortion, wobble (each tier scales it by its `liquid`)
 const TRAILS = true;         // ribbon trail behind every cursor (its length is per tier)
